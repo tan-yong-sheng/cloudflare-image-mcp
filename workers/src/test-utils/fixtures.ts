@@ -139,13 +139,12 @@ function fakeBucket(): R2Bucket {
   } as unknown as R2Bucket;
 }
 
-/** Minimal Env for contract tests: fake R2, dummy inference credentials. */
+/** Minimal Env for contract tests: fake R2 bucket and a credential data key. */
 export function fakeEnv(): Env {
   return {
     IMAGE_BUCKET: fakeBucket(),
-    CLOUDFLARE_API_TOKEN: "test-token", // Deprecated (ADR-001)
-    CLOUDFLARE_ACCOUNT_ID: "test-account", // Deprecated (ADR-001)
     IMAGE_EXPIRY_HOURS: "24",
+    PROVIDER_DATA_KEY: "test-data-key",
   };
 }
 

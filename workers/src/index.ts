@@ -11,10 +11,12 @@ import { handleAdmin } from "./endpoints/admin.js";
 import { serveClientAsset, isClientAssetPath } from "./endpoints/spa.js";
 import { handleMcpRequest, type McpMode } from "./endpoints/mcp-sdk-server.js";
 import { getProviderPools, getExposureOverlay } from "./services/pool-cache.js";
+import { isModelServable } from "./services/provider-pools.js";
 import { overlayRegistry } from "./config/exposure-overlay.js";
 import { listModels, MODEL_CONFIGS } from "./config/models.js";
 import {
   authenticateRequest,
+  isAuthGateActive,
   requiresAuth,
   createUnauthorizedResponse,
   buildProtectedResourceMetadata,
@@ -92,7 +94,9 @@ export default {
 
       // Check authentication for protected routes
       if (requiresAuth(path, request.method)) {
-        const authResult = authenticateRequest(request, env);
+        // #129: the bearer can now answer from D1 caller keys as well as
+        // API_KEYS, so authentication is async (verifier + indexed lookup).
+        const authResult = await authenticateRequest(request, env);
         if (!authResult.authenticated) {
           return withCors(
             createUnauthorizedResponse(authResult.error, request)
@@ -185,7 +189,8 @@ export default {
             version: WORKER_VERSION,
             deployedAt: deployedAtFormatted,
             commitSha: env.COMMIT_SHA || "unknown",
-            authEnabled: !!env.API_KEYS,
+            // The gate, not the env var: D1 caller keys close it on their own.
+            authEnabled: await isAuthGateActive(env),
           }),
           {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -250,7 +255,7 @@ export default {
           overlayRegistry(MODEL_CONFIGS, await getExposureOverlay(env))
         ).map((model) => ({
           ...model,
-          available: pools.forTransport(model.inferenceProvider) !== undefined,
+          available: isModelServable(model, pools),
         }));
         return new Response(JSON.stringify(models), {
           headers: { ...corsHeaders, "Content-Type": "application/json" },

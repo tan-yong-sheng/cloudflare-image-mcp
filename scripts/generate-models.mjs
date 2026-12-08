@@ -163,7 +163,7 @@ function assertNoComments(value, path) {
 
 // The registry literal, without the module around it: the unit that has to
 // survive the round trip.
-export function renderRegistryLiteral(models) {
+function renderRegistryLiteral(models) {
   const out = [];
   for (const [id, model] of Object.entries(models)) {
     if (model[COMMENT_KEY]) renderComment(model[COMMENT_KEY], 1, out);
@@ -172,7 +172,7 @@ export function renderRegistryLiteral(models) {
   return `{\n${out.join("\n")}\n}`;
 }
 
-export function renderModelsFile(doc) {
+function renderModelsFile(doc) {
   for (const key of Object.keys(doc)) {
     if (!DOCUMENT_KEYS.has(key)) {
       throw new Error(

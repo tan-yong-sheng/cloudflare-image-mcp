@@ -27,10 +27,10 @@ import { cleanBase64 } from "../utils/encoding.js";
 export const AGNES_API_BASE_URL = "https://apihub.agnes-ai.com";
 
 /** Output size tiers published by the Agnes Images API. */
-export type SizeTier = "1K" | "2K" | "3K" | "4K";
+type SizeTier = "1K" | "2K" | "3K" | "4K";
 
 /** Aspect ratios published by the Agnes Images API. */
-export type AspectRatio =
+type AspectRatio =
   "1:1" | "3:4" | "4:3" | "16:9" | "9:16" | "2:3" | "3:2" | "21:9";
 
 /** Square base edge per tier; tiers scale by area, not by long edge. */
@@ -117,7 +117,7 @@ export class OpenAITransportError extends Error {
   }
 }
 
-export interface OpenAITransportOptions {
+interface OpenAITransportOptions {
   /** Shared credential pool (#72); it owns key selection. */
   pool: ProviderPool;
   /** Endpoint override; defaults to the bound provider's base URL. */

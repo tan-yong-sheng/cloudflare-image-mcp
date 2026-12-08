@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type Theme = "light" | "dark";
+type Theme = "light" | "dark";
 
 /** The legacy page stored the operator's choice under this key. */
 const STORAGE_KEY = "theme";
@@ -31,7 +31,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
  * meant light. Here only those two count as a choice and anything else
  * follows the system, so a corrupted value cannot pin the theme.
  */
-export function resolveInitialTheme(): Theme {
+function resolveInitialTheme(): Theme {
   let stored: string | null = null;
   try {
     stored = window.localStorage.getItem(STORAGE_KEY);

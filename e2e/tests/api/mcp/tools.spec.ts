@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { postMcp } from "../../../lib/mcp-http.js";
 
 /**
  * MCP Tools E2E Tests (live canary + contract suite)
@@ -7,23 +8,6 @@ import { test, expect } from "@playwright/test";
  * path end to end on the deployed Worker. run_model SHAPE assertions
  * live hermetically in workers/src/endpoints/mcp-execution.test.ts.
  */
-
-/**
- * POST a JSON-RPC message and unwrap the SSE data frame into parsed JSON.
- */
-async function postMcp(request: any, path: string, body: unknown) {
-  const response = await request.post(path, {
-    data: body,
-    headers: { Accept: "application/json, text/event-stream" },
-  });
-  expect(response.status()).toBe(200);
-  const text = await response.text();
-  const frame = text
-    .split("\n")
-    .find((line: string) => line.startsWith("data: "));
-  expect(frame).toBeDefined();
-  return JSON.parse(frame!.slice("data: ".length));
-}
 
 test.describe("MCP Tools", () => {
   test("POST /mcp/message with tools/list returns available tools", async ({
@@ -176,7 +160,9 @@ test.describe("MCP Tools", () => {
 
   // Live canary (kept): proves the MCP path end to end on the deploy.
   // Contract mirror: mcp-execution.test.ts > run_model generations.
-  test("tools/call run_model generates image @slow @smoke", async ({ request }) => {
+  test("tools/call run_model generates image @slow @smoke", async ({
+    request,
+  }) => {
     const body = await postMcp(request, "/mcp/message", {
       jsonrpc: "2.0",
       id: 9,

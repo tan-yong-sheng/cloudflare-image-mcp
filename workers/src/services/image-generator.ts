@@ -9,8 +9,12 @@
 
 import type { Env, ModelConfig, ParsedParams } from "../types.js";
 import { ParamParser } from "./param-parser.js";
-import { R2StorageService } from "./r2-storage.js";
-import type { ProviderPools } from "./provider-pools.js";
+import { R2StorageService, StorageError } from "./r2-storage.js";
+import {
+  ProviderPools,
+  isModelServable,
+  listServableModels,
+} from "./provider-pools.js";
 import { overlayRegistry } from "../config/exposure-overlay.js";
 import type { ExposureOverlay } from "../config/exposure-overlay.js";
 import type { AITransport, ImageStore } from "./generation-adapters.js";
@@ -50,6 +54,10 @@ export interface SingleResult {
   error?: string;
   /** True when the failure is invalid caller input (maps to 400). */
   validationError?: boolean;
+  /** Error code for typed failures (ADR-004 / #159). */
+  errorCode?: string;
+  /** When errorCode is provider_unavailable, the servable models list. */
+  servableModels?: string[];
 }
 
 export interface BatchResult {
@@ -58,6 +66,10 @@ export interface BatchResult {
   error?: string;
   /** True when the failure is invalid caller input (maps to 400). */
   validationError?: boolean;
+  /** Error code for typed failures (ADR-004 / #159). */
+  errorCode?: string;
+  /** When errorCode is provider_unavailable, the servable models list. */
+  servableModels?: string[];
 }
 
 /**
@@ -89,6 +101,7 @@ export class ImageGeneratorService {
   private transport: AITransport;
   private store: ImageStore;
   private models: Map<string, ModelConfig>;
+  private pools?: ProviderPools;
 
   private async extractImageResult(
     result: unknown
@@ -178,6 +191,7 @@ export class ImageGeneratorService {
     // line here fires per request: the loader reports the store state once
     // per snapshot load, the dispatcher names the transport when a request
     // finds no credential, and readiness is queryable per provider.
+    this.pools = deps?.pools;
     this.transport = deps?.transport ?? dispatch(deps?.pools);
   }
 
@@ -203,10 +217,37 @@ export class ImageGeneratorService {
 
     const model = this.getModelConfig(modelId);
     if (!model) {
+      // Model not in registry (ADR-004 / #159: 404 model_not_found)
       return {
         success: false,
         validationError: true,
         error: `Unknown model: ${modelId}`,
+        errorCode: "model_not_found",
+      };
+    }
+
+    // Model exists but check if servable (ADR-004 / #159: 503 provider_unavailable)
+    if (this.pools && !isModelServable(model, this.pools)) {
+      const servableModels = listServableModels(
+        // The overlaid registry, not the base one: a model the exposure
+        // overlay disabled must not be advertised as servable (Kody #163).
+        listRegistryModels(Object.fromEntries(this.models)),
+        this.pools
+      );
+      // When the pool exists but every credential is parked on a failure
+      // cooldown, say when to retry instead of a bare "no servable
+      // credential" — the same hint the transport gives (Cubic #163).
+      const pool = this.pools.forTransport(model.inferenceProvider);
+      const retryIn = pool?.timeUntilServable(Date.now()) ?? null;
+      const hint =
+        retryIn !== null && retryIn > 0
+          ? `; all credentials cooling down, retry in ${retryIn}ms`
+          : "";
+      return {
+        success: false,
+        error: `Model ${modelId} has no servable credential${hint}`,
+        errorCode: "provider_unavailable",
+        servableModels: servableModels.map((m) => m.id),
       };
     }
 
@@ -239,6 +280,7 @@ export class ImageGeneratorService {
       if (error instanceof ValidationError) {
         return { success: false, validationError: true, error: message };
       }
+      // Upstream provider failure (ADR-004 / #159: 502) - no errorCode
       return { success: false, error: message };
     }
   }
@@ -312,6 +354,10 @@ export class ImageGeneratorService {
           images: results,
           error: result.error,
           ...(result.validationError ? { validationError: true } : {}),
+          ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+          ...(result.servableModels
+            ? { servableModels: result.servableModels }
+            : {}),
         };
       }
     }
@@ -514,17 +560,43 @@ export class ImageGeneratorService {
       };
     }
 
-    // Upload to R2 storage
-    const uploadResult = await this.store.uploadImage(
-      extracted.kind === "base64"
-        ? cleanBase64(extracted.data)
-        : extracted.data,
-      {
-        model: model.id,
-        prompt,
-        parameters,
+    // Upload to R2 storage. A storage fault is ours, not the provider's:
+    // name it internal_error so the endpoint answers 500, not 502 (ADR-004).
+    // Only a typed StorageError counts: anything else (e.g. a malformed
+    // provider payload that fails base64 decoding) is an upstream fault and
+    // must stay a 502.
+    let uploadResult;
+    try {
+      uploadResult = await this.store.uploadImage(
+        extracted.kind === "base64"
+          ? cleanBase64(extracted.data)
+          : extracted.data,
+        {
+          model: model.id,
+          prompt,
+          parameters,
+        }
+      );
+    } catch (error) {
+      if (error instanceof StorageError) {
+        // The reason is logged server-side only (operators need it); the
+        // caller gets a generic message so no storage detail reaches the
+        // API.
+        const cause = error.cause;
+        console.error(
+          `Image storage failed: ${
+            cause instanceof Error ? cause.message : String(cause ?? "unknown")
+          }`
+        );
+        return {
+          success: false,
+          error: "Image storage failed",
+          errorCode: "internal_error",
+        };
       }
-    );
+      // Not ours: rethrow so the upstream path reports 502.
+      throw error;
+    }
 
     return {
       success: true,
@@ -534,12 +606,13 @@ export class ImageGeneratorService {
   }
 
   /**
-   * Get list of all available models
+   * Get list of available models
+   * ADR-004 / #160: when servableOnly=true, filter to models with servable credentials
    */
   // Projection of the config registry (C3): the registry owns model
   // knowledge (its listModels applies the exposure filter); this map
   // keeps the OpenAI/MCP caller shape byte-identical.
-  listModels(): Array<{
+  listModels(options?: { servableOnly?: boolean }): Array<{
     id: string;
     name: string;
     description: string;
@@ -548,17 +621,32 @@ export class ImageGeneratorService {
     taskTypes: string[];
     editCapabilities?: ModelConfig["editCapabilities"];
   }> {
-    return listRegistryModels(Object.fromEntries(this.models)).map(
-      (config) => ({
-        id: config.id,
-        name: config.name,
-        description: config.description,
-        provider: config.provider,
-        supportedSizes: config.supportedSizes,
-        taskTypes: config.taskTypes,
-        editCapabilities: config.editCapabilities,
-      })
-    );
+    const models = listRegistryModels(Object.fromEntries(this.models));
+    if (options?.servableOnly) {
+      // No pool set means nothing is servable: advertise the empty set
+      // rather than every exposed model (Cubic #163).
+      if (!this.pools) return [];
+      return models
+        .filter((config) => isModelServable(config, this.pools!))
+        .map((config) => ({
+          id: config.id,
+          name: config.name,
+          description: config.description,
+          provider: config.provider,
+          supportedSizes: config.supportedSizes,
+          taskTypes: config.taskTypes,
+          editCapabilities: config.editCapabilities,
+        }));
+    }
+    return models.map((config) => ({
+      id: config.id,
+      name: config.name,
+      description: config.description,
+      provider: config.provider,
+      supportedSizes: config.supportedSizes,
+      taskTypes: config.taskTypes,
+      editCapabilities: config.editCapabilities,
+    }));
   }
 
   /**

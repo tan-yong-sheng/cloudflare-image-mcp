@@ -10,8 +10,8 @@
 
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import worker from "../index.js";
-import { handleAdmin } from "./admin.js";
-import type { AdminD1 } from "../services/admin-store.js";
+import { handleAdmin, hasConfiguredEnvKeys } from "./admin.js";
+import type { AdminD1, AdminWrite } from "../services/admin-store.js";
 import { resetPoolCache } from "../services/pool-cache.js";
 import { sealToken } from "../services/provider-crypto.js";
 import { MODEL_CONFIGS, isModelExposed } from "../config/models.js";
@@ -1537,5 +1537,615 @@ describe("admin keys live test (#149)", () => {
     expect(text).toContain("[redacted]");
     const parsed = JSON.parse(text) as { results: LiveResult[] };
     expect(parsed.results[0].ok).toBe(false);
+  });
+});
+describe("caller-key create (#126)", () => {
+  // The create path is where a caller key is born: name plus an optional
+  // operator secret in, one 201 carrying the plaintext out, a keyed
+  // verifier in D1. What the tests pin: the two gates hold, the plaintext
+  // appears exactly once and never in a form that could be served again,
+  // validation is the spec's, and the 201 cannot linger in a cache.
+
+  /** A store stub that records the writes and reports a fixed row id. */
+  function capturingStore(
+    options: {
+      commitError?: Error;
+    } = {}
+  ): { store: AdminD1; writes: AdminWrite[] } {
+    const writes: AdminWrite[] = [];
+    return {
+      writes,
+      store: {
+        prepare: (sql: string) => {
+          const stmt = {
+            first: async <T>() =>
+              (sql.includes("COUNT(*)") ? { n: 0 } : null) as T | null,
+            all: async () => ({ results: [] }),
+            run: async () => ({ meta: { changes: 0 } }),
+          };
+          return { ...stmt, bind: () => ({ ...stmt }) };
+        },
+        commit: async (incoming) => {
+          if (options.commitError) throw options.commitError;
+          writes.push(...incoming);
+          return { keyId: 7 };
+        },
+      },
+    };
+  }
+
+  function post(body: unknown, extraHeaders?: HeadersInit): Request {
+    return new Request("https://worker.test/api/admin/caller-keys", {
+      method: "POST",
+      headers: bearer("user-key", {
+        "X-Admin-Key": "admin-key",
+        "Content-Type": "application/json",
+        ...extraHeaders,
+      }),
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+  }
+
+  test("no bearer at all is a 401 through the existing gate", async () => {
+    const response = await worker.fetch(
+      new Request("https://worker.test/api/admin/caller-keys", {
+        method: "POST",
+        headers: { "X-Admin-Key": "admin-key" },
+        body: "{}",
+      }),
+      env()
+    );
+    expect(response.status).toBe(401);
+  });
+
+  test("right bearer but wrong admin key is a 403", async () => {
+    const response = await worker.fetch(
+      post({}, { "X-Admin-Key": "wrong-admin-key" }),
+      env()
+    );
+    expect(response.status).toBe(403);
+  });
+
+  test("a blank secret is generated and returned exactly once", async () => {
+    const { store, writes } = capturingStore();
+    const response = await handleAdmin(
+      post({ name: "CI" }),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(201);
+    const body = (await response!.json()) as {
+      key: Record<string, unknown>;
+      secret: string;
+    };
+    // The plaintext is the one-shot surface: reserved prefix + 24 hex.
+    expect(body.secret).toMatch(/^sk-mgmt-[0-9a-f]{24}$/);
+    expect(body.key).toEqual({
+      id: 7,
+      name: "CI",
+      prefix: "sk-mgmt-",
+      suffix: body.secret.slice(-4),
+      enabled: true,
+      created_at: expect.any(Number),
+    });
+    // The row got the keyed verifier, not the plaintext. The batch is
+    // the key row, the config bump, and the audit row (#128).
+    expect(writes).toHaveLength(3);
+    expect(writes[0].sql).toContain("INSERT INTO caller_keys");
+    expect(writes[1].sql).toContain("UPDATE config_versions");
+    expect(writes[2].sql).toContain("INSERT INTO admin_audit");
+    const hash = writes[0].params[1];
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(hash).not.toBe(body.secret);
+    // And the one-shot surface rides no-store: a cached 201 would hand
+    // the plaintext to whoever reads the cache later.
+    expect(response!.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  test("the response never names the verifier", async () => {
+    const { store } = capturingStore();
+    const response = await handleAdmin(
+      post({ name: "CI" }),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    const text = await response!.text();
+    expect(text).not.toContain("secret_hash");
+    expect(text).not.toContain("secretHash");
+    expect(text).not.toContain("pepper");
+    const key = (JSON.parse(text) as { key: Record<string, unknown> }).key;
+    expect(Object.keys(key).sort()).toEqual([
+      "created_at",
+      "enabled",
+      "id",
+      "name",
+      "prefix",
+      "suffix",
+    ]);
+  });
+
+  test("an operator secret claims no prefix", async () => {
+    const { store, writes } = capturingStore();
+    const response = await handleAdmin(
+      post({ name: "brought", secret: "op-secret-1" }),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(201);
+    const body = (await response!.json()) as {
+      key: { prefix: string; suffix: string };
+      secret: string;
+    };
+    expect(body.key.prefix).toBe("");
+    // Below the hint threshold (11 characters), so no suffix is published.
+    expect(body.key.suffix).toBe("");
+    // What arrived is what was verified: the callback input is the
+    // operator's secret, byte for byte.
+    expect(writes[0].params[0]).toBe("brought");
+  });
+
+  test.each([
+    ["a name over 120 characters", { name: "x".repeat(121) }],
+    ["a too-short secret", { name: "k", secret: "short1!" }],
+    ["a secret with a space", { name: "k", secret: "has space" }],
+    [
+      "a secret claiming the reserved prefix",
+      { name: "k", secret: "sk-mgmt-abc" },
+    ],
+    ["a non-string name", { name: 42 }],
+    ["a non-string secret", { secret: 42 }],
+  ])("validation rejects %s with 400", async (_label, body) => {
+    const { store } = capturingStore();
+    const response = await handleAdmin(
+      post(body),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(400);
+    const envelope = (await response!.json()) as {
+      error: { message: string; type: string; code: string | null };
+    };
+    expect(envelope.error.type).toBe("invalid_request_error");
+    expect(envelope.error.message.length).toBeGreaterThan(0);
+  });
+
+  test("a duplicate name is a 409", async () => {
+    const { store } = capturingStore({
+      commitError: new Error("UNIQUE constraint failed: caller_keys.name"),
+    });
+    const response = await handleAdmin(
+      post({ name: "CI" }),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(409);
+  });
+
+  test("a duplicate secret is a 409 naming the secret, not the name", async () => {
+    const { store } = capturingStore({
+      commitError: new Error(
+        "UNIQUE constraint failed: caller_keys.secret_hash"
+      ),
+    });
+    const response = await handleAdmin(
+      post({ name: "two", secret: "shared-secret-1" }),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(409);
+    const envelope = (await response!.json()) as {
+      error: { message: string };
+    };
+    expect(envelope.error.message).toContain("secret");
+  });
+
+  test("a malformed body is a 400", async () => {
+    const { store } = capturingStore();
+    const response = await handleAdmin(
+      post("{not json"),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(400);
+  });
+
+  test("a non-object body is a 400", async () => {
+    const { store } = capturingStore();
+    const response = await handleAdmin(
+      post("[1,2]"),
+      "/api/admin/caller-keys",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(400);
+  });
+
+  test("a missing data key is a 500: no verifier can be derived", async () => {
+    const { store } = capturingStore();
+    const unconfigured = env();
+    delete (unconfigured as Partial<Env>).PROVIDER_DATA_KEY;
+    const response = await handleAdmin(
+      post({ name: "CI" }),
+      "/api/admin/caller-keys",
+      unconfigured,
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(500);
+  });
+});
+
+describe("caller-key rotate (#127)", () => {
+  // Rotation is the destructive one-shot: the old secret dies when the
+  // row's single verifier is replaced, and the new plaintext rides this
+  // one response. What the tests pin: the gates hold, the answer carries
+  // the new plaintext once under no-store, an unknown id is a 404 that
+  // wrote nothing, and a key that vanished mid-flight does not come back
+  // as a 200 ghost.
+
+  function rotatableStore(
+    options: {
+      row?: { name: string; enabled: number; created_at: number };
+      changes?: number;
+    } = {}
+  ) {
+    return {
+      store: {
+        prepare: (sql: string) => {
+          const stmt = {
+            first: async <T>() =>
+              (options.row ? options.row : null) as T | null,
+            all: async () => ({ results: [] }),
+            run: async () => ({
+              meta: { changes: options.changes ?? (options.row ? 1 : 0) },
+            }),
+          };
+          return { ...stmt, bind: () => ({ ...stmt }) };
+        },
+        commit: async () => ({
+          keyId: null,
+          changes: options.changes ?? (options.row ? 1 : 0),
+        }),
+      },
+    };
+  }
+
+  function post(id: number, extra?: HeadersInit): Request {
+    return new Request(
+      `https://worker.test/api/admin/caller-keys/${id}/rotate`,
+      {
+        method: "POST",
+        headers: bearer("user-key", {
+          "X-Admin-Key": "admin-key",
+          ...extra,
+        }),
+      }
+    );
+  }
+
+  test("no bearer at all is a 401 through the existing gate", async () => {
+    const response = await worker.fetch(
+      new Request("https://worker.test/api/admin/caller-keys/1/rotate", {
+        method: "POST",
+        headers: { "X-Admin-Key": "admin-key" },
+      }),
+      env()
+    );
+    expect(response.status).toBe(401);
+  });
+
+  test("right bearer but wrong admin key is a 403", async () => {
+    const response = await worker.fetch(
+      post(1, { "X-Admin-Key": "wrong-admin-key" }),
+      env()
+    );
+    expect(response.status).toBe(403);
+  });
+
+  test("rotation returns the new plaintext once, under no-store", async () => {
+    const { store } = rotatableStore({
+      row: { name: "CI", enabled: 1, created_at: 1_700_000_000 },
+    });
+    const response = await handleAdmin(
+      post(1),
+      "/api/admin/caller-keys/1/rotate",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(200);
+    const text = await response!.text();
+    const body = JSON.parse(text) as {
+      key: Record<string, unknown>;
+      secret: string;
+    };
+    expect(body.secret).toMatch(/^sk-mgmt-[0-9a-f]{24}$/);
+    expect(body.key).toEqual({
+      id: 1,
+      name: "CI",
+      prefix: "sk-mgmt-",
+      suffix: body.secret.slice(-4),
+      enabled: true,
+      created_at: 1_700_000_000,
+    });
+    expect(response!.headers.get("Cache-Control")).toBe("no-store");
+    expect(text).not.toContain("secret_hash");
+    expect(text).not.toContain("secretHash");
+  });
+
+  test("an unknown id is a 404", async () => {
+    const { store } = rotatableStore();
+    const response = await handleAdmin(
+      post(999),
+      "/api/admin/caller-keys/999/rotate",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(404);
+  });
+
+  test("a key deleted between the read and the write is a 404, not a 200", async () => {
+    // The read found the row, the UPDATE changed zero rows: the key is
+    // gone, and a 200 carrying a fresh secret for it would hand out a
+    // credential for a key nobody can see or rotate again.
+    const { store } = rotatableStore({
+      row: { name: "CI", enabled: 1, created_at: 1_700_000_000 },
+      changes: 0,
+    });
+    const response = await handleAdmin(
+      post(1),
+      "/api/admin/caller-keys/1/rotate",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(404);
+  });
+
+  test("a missing data key is a 500: no verifier can be derived", async () => {
+    const { store } = rotatableStore({
+      row: { name: "CI", enabled: 1, created_at: 1_700_000_000 },
+    });
+    const unconfigured = env();
+    delete (unconfigured as Partial<Env>).PROVIDER_DATA_KEY;
+    const response = await handleAdmin(
+      post(1),
+      "/api/admin/caller-keys/1/rotate",
+      unconfigured,
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(500);
+  });
+});
+
+describe("caller-key mutations (#128)", () => {
+  // Toggle, rename, delete: the row mutations behind the same two gates.
+  // The tests pin routing and status codes here; the store-level tests
+  // pin the audit, the bump, and the env-mirror warning against the real
+  // migrations.
+
+  function mutatingStore(
+    options: {
+      row?: Record<string, unknown>;
+      changes?: number;
+      commitError?: Error;
+    } = {}
+  ) {
+    return {
+      store: {
+        prepare: (sql: string) => {
+          const stmt = {
+            first: async <T>() =>
+              (sql.includes("COUNT(*)")
+                ? { n: options.row ? 1 : 0 }
+                : (options.row ?? null)) as T | null,
+            all: async () => ({ results: [] }),
+            run: async () => ({
+              meta: { changes: options.changes ?? (options.row ? 1 : 0) },
+            }),
+          };
+          return { ...stmt, bind: () => ({ ...stmt }) };
+        },
+        commit: async () => {
+          if (options.commitError) throw options.commitError;
+          return { keyId: null, changes: options.changes ?? 1 };
+        },
+      },
+    };
+  }
+
+  const ROW = {
+    name: "CI",
+    enabled: 1,
+    secret_hash: "a".repeat(64),
+    prefix: "sk-mgmt-",
+    suffix: "a1b2",
+    created_at: 1_700_000_000,
+  };
+
+  test("toggle needs both gates", async () => {
+    const noBearer = await worker.fetch(
+      new Request("https://worker.test/api/admin/caller-keys/1/toggle", {
+        method: "POST",
+        headers: { "X-Admin-Key": "admin-key" },
+      }),
+      env()
+    );
+    expect(noBearer.status).toBe(401);
+    const { store } = mutatingStore({ row: ROW });
+    const wrongAdmin = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1/toggle", {
+        method: "POST",
+        headers: bearer("user-key", { "X-Admin-Key": "wrong" }),
+      }),
+      "/api/admin/caller-keys/1/toggle",
+      env(),
+      { adminStore: store }
+    );
+    expect(wrongAdmin?.status).toBe(403);
+  });
+
+  test("toggle answers 200 with the flipped key", async () => {
+    const { store } = mutatingStore({ row: ROW });
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1/toggle", {
+        method: "POST",
+        headers: bearer("user-key", { "X-Admin-Key": "admin-key" }),
+      }),
+      "/api/admin/caller-keys/1/toggle",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(200);
+    expect(response!.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await response!.json()) as {
+      key: Record<string, unknown>;
+      warning?: string;
+    };
+    expect(body.key).toEqual({
+      id: 1,
+      name: "CI",
+      prefix: ROW.prefix,
+      suffix: ROW.suffix,
+      enabled: false,
+      created_at: ROW.created_at,
+      updated_at: expect.any(Number),
+    });
+    expect(body.warning).toBeUndefined();
+  });
+
+  test("toggle on an unknown id is a 404", async () => {
+    const { store } = mutatingStore();
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/999/toggle", {
+        method: "POST",
+        headers: bearer("user-key", { "X-Admin-Key": "admin-key" }),
+      }),
+      "/api/admin/caller-keys/999/toggle",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(404);
+  });
+
+  test("rename answers 200 with the new name", async () => {
+    const { store } = mutatingStore({ row: ROW });
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1/rename", {
+        method: "POST",
+        headers: bearer("user-key", {
+          "X-Admin-Key": "admin-key",
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({ name: "deploy-ci" }),
+      }),
+      "/api/admin/caller-keys/1/rename",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(200);
+    const body = (await response!.json()) as { key: { name: string } };
+    expect(body.key.name).toBe("deploy-ci");
+  });
+
+  test("rename with a non-string name is a 400", async () => {
+    const { store } = mutatingStore({ row: ROW });
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1/rename", {
+        method: "POST",
+        headers: bearer("user-key", {
+          "X-Admin-Key": "admin-key",
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({ name: 42 }),
+      }),
+      "/api/admin/caller-keys/1/rename",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(400);
+  });
+
+  test("rename to an existing name is a 409", async () => {
+    const { store } = mutatingStore({
+      row: ROW,
+      commitError: new Error("UNIQUE constraint failed: caller_keys.name"),
+    });
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1/rename", {
+        method: "POST",
+        headers: bearer("user-key", {
+          "X-Admin-Key": "admin-key",
+          "Content-Type": "application/json",
+        }),
+        body: JSON.stringify({ name: "taken" }),
+      }),
+      "/api/admin/caller-keys/1/rename",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(409);
+  });
+
+  test("delete answers 200 with the deletion and needs the bearer gate", async () => {
+    const noBearer = await worker.fetch(
+      new Request("https://worker.test/api/admin/caller-keys/1", {
+        method: "DELETE",
+        headers: { "X-Admin-Key": "admin-key" },
+      }),
+      env()
+    );
+    expect(noBearer.status).toBe(401);
+
+    const { store } = mutatingStore({ row: ROW });
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/1", {
+        method: "DELETE",
+        headers: bearer("user-key", { "X-Admin-Key": "admin-key" }),
+      }),
+      "/api/admin/caller-keys/1",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(200);
+    expect(response!.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await response!.json()) as {
+      deleted: boolean;
+      id: number;
+      warning?: string;
+    };
+    expect(body).toEqual({ deleted: true, id: 1 });
+  });
+
+  test("delete on an unknown id is a 404", async () => {
+    const { store } = mutatingStore();
+    const response = await handleAdmin(
+      new Request("https://worker.test/api/admin/caller-keys/999", {
+        method: "DELETE",
+        headers: bearer("user-key", { "X-Admin-Key": "admin-key" }),
+      }),
+      "/api/admin/caller-keys/999",
+      env(),
+      { adminStore: store }
+    );
+    expect(response?.status).toBe(404);
+  });
+});
+
+describe("review round 2 fixes", () => {
+  test("an API_KEYS value that configures nothing does not count as configured", () => {
+    // Authenticate trims, splits and drops empties. A raw truthiness check
+    // treated "," or "  " as configured, so deleting the last D1 key
+    // promised env callers could still connect — they could not.
+    expect(hasConfiguredEnvKeys({ API_KEYS: "real-key" } as Env)).toBe(true);
+    expect(hasConfiguredEnvKeys({ API_KEYS: "a,b" } as Env)).toBe(true);
+    expect(hasConfiguredEnvKeys({ API_KEYS: "," } as Env)).toBe(false);
+    expect(hasConfiguredEnvKeys({ API_KEYS: "   " } as Env)).toBe(false);
+    expect(hasConfiguredEnvKeys({ API_KEYS: "" } as Env)).toBe(false);
+    expect(hasConfiguredEnvKeys({} as Env)).toBe(false);
   });
 });

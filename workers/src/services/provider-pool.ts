@@ -67,10 +67,7 @@ export class ProviderPool {
    * down keys, proportionally to weight. Null when nothing is servable.
    */
   pick(now: number = Date.now()): PoolPick | null {
-    const live = this.keys.filter(
-      (k) =>
-        k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
-    );
+    const live = this.keys.filter((k) => this.isServableNow(k, now));
     const total = live.reduce((sum, k) => sum + k.weight, 0);
     if (total <= 0) return null;
     let roll = this.random() * total;
@@ -100,6 +97,42 @@ export class ProviderPool {
   }
 
   /**
+   * True when a credential can be handed out right now: enabled, positive
+   * weight, and not sitting in a failure cooldown. The same filter
+   * `pick` uses, without consuming a pick.
+   */
+  hasServableKey(now: number = Date.now()): boolean {
+    return this.keys.some((k) => this.isServableNow(k, now));
+  }
+
+  /**
+   * True when this pool holds a key with `label` that can be handed out
+   * right now.
+   *
+   * Used to project per-provider readiness from the pool dispatch
+   * actually uses. When several providers share a transport, dispatch
+   * records failures on the merged pool, so the per-provider pools do not
+   * see the cooldown: asking the routing pool about a provider's label is
+   * the only way the health surface can learn what dispatch already knows.
+   */
+  isLabelServable(label: string, now: number = Date.now()): boolean {
+    return this.keys.some(
+      (k) => k.label === label && this.isServableNow(k, now)
+    );
+  }
+
+  /**
+   * The one servability rule `pick`, `hasServableKey` and `timeUntilServable`
+   * share: enabled, positive weight, and not parked in a failure cooldown at
+   * `now`.
+   */
+  private isServableNow(k: PoolKey, now: number): boolean {
+    return (
+      k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
+    );
+  }
+
+  /**
    * Milliseconds until at least one enabled, positively-weighted key becomes
    * servable, or null when none are currently cooling down. Used by the
    * transport to surface an honest "retry later" message instead of a
@@ -108,7 +141,7 @@ export class ProviderPool {
   timeUntilServable(now: number = Date.now()): number | null {
     const enabled = this.keys.filter((k) => k.enabled && k.weight > 0);
     // If any key is already servable, the wait is zero.
-    if (enabled.some((k) => (this.cooledUntil.get(k.label) ?? 0) <= now)) {
+    if (enabled.some((k) => this.isServableNow(k, now))) {
       return 0;
     }
     const soonest = enabled

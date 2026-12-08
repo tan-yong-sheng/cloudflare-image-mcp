@@ -3,6 +3,7 @@ import {
   useMutationState,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import {
   ADMIN_CALLER_KEYS_PATH,
@@ -13,6 +14,7 @@ import {
 import { apiFetch, type ApiOptions, type ApiResult } from "./client";
 import { modelsQueryKey } from "./models";
 import type {
+  AdminCallerKeyCreated,
   AdminCallerKeys,
   AdminHealth,
   KeyTestResponse,
@@ -170,6 +172,230 @@ export function useCallerKeys(session: AdminSession) {
     refetchOnMount: false,
     retry: false,
   });
+}
+
+export interface CreateCallerKeyVariables {
+  /** 1–120 characters; blank or omitted lets the server name the key. */
+  name?: string;
+  /** Blank or omitted lets the server generate the secret. */
+  secret?: string;
+}
+
+/**
+ * Create a caller key. The answer carries the plaintext secret — the only
+ * time it is ever served — so this request is not cached and the mutation
+ * resets itself on success: the secret must live in the caller's component
+ * state (which the lock tears down), never in a query or mutation cache
+ * entry that outlives the render that received it.
+ */
+export async function createCallerKeyRequest(
+  session: AdminSession,
+  variables: CreateCallerKeyVariables
+): Promise<AdminCallerKeyCreated> {
+  const body: Record<string, unknown> = {};
+  if (variables.name) body.name = variables.name;
+  if (variables.secret) body.secret = variables.secret;
+  const result = await apiFetch<AdminCallerKeyCreated>(ADMIN_CALLER_KEYS_PATH, {
+    method: "POST",
+    body,
+    adminKey: session.adminKey,
+    authToken: session.bearerToken,
+  });
+  if (!result.ok) throw toError(result);
+  return result.data as AdminCallerKeyCreated;
+}
+
+export function useCreateCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: [...ADMIN_MUTATION_KEY, "create-caller-key"],
+    mutationFn: (variables: CreateCallerKeyVariables) =>
+      createCallerKeyRequest(session, variables),
+    onSuccess: () => {
+      // The list grew; the refetch is what makes the row appear. The
+      // secret itself is not put into any cache: the caller received it
+      // through the awaited promise.
+      queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY });
+      // Drop the one-shot plaintext from the mutation cache. The caller
+      // already holds the value from the awaited result.
+      dropCallerKeySecretMutations(queryClient);
+    },
+    onError: (error: AdminApiError) => {
+      // The variables hold the operator-typed secret. A FAILED create used
+      // to leave them in the mutation cache until GC (review M3), which
+      // contradicts the page's "component state only" claim — so the
+      // secret-bearing entries go on failure as well, not only on success.
+      dropCallerKeySecretMutations(queryClient);
+      if (error.status === 401) onRefused?.(error);
+    },
+  });
+}
+
+/** Every caller-key mutation whose answer carries a one-shot plaintext. */
+const SECRET_BEARING_MUTATIONS = ["create-caller-key", "rotate-caller-key"];
+
+function dropCallerKeySecretMutations(queryClient: QueryClient): void {
+  const cache = queryClient.getMutationCache();
+  for (const name of SECRET_BEARING_MUTATIONS) {
+    cache
+      .findAll({ mutationKey: [...ADMIN_MUTATION_KEY, name] })
+      .forEach((mutation) => cache.remove(mutation));
+  }
+}
+
+/**
+ * Rotate a caller key. Like create, the answer carries the new plaintext
+ * exactly once — the old secret died on the server the moment the row's
+ * verifier was replaced — so the mutation cache drops the entry right
+ * after the caller has the value in hand.
+ */
+export async function rotateCallerKeyRequest(
+  session: AdminSession,
+  keyId: number
+): Promise<AdminCallerKeyCreated> {
+  const result = await apiFetch<AdminCallerKeyCreated>(
+    `${ADMIN_CALLER_KEYS_PATH}/${keyId}/rotate`,
+    {
+      method: "POST",
+      adminKey: session.adminKey,
+      authToken: session.bearerToken,
+    }
+  );
+  if (!result.ok) throw toError(result);
+  return result.data as AdminCallerKeyCreated;
+}
+
+export function useRotateCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: [...ADMIN_MUTATION_KEY, "rotate-caller-key"],
+    mutationFn: (variables: { keyId: number }) =>
+      rotateCallerKeyRequest(session, variables.keyId),
+    onSuccess: () => {
+      // The mask changed with the secret; the refetch is what shows it.
+      queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY });
+      dropCallerKeySecretMutations(queryClient);
+    },
+    onError: (error: AdminApiError) => {
+      if (error.status === 401) onRefused?.(error);
+    },
+  });
+}
+
+export interface CallerKeyMutationResponse {
+  key: {
+    id: number;
+    name: string;
+    prefix: string;
+    suffix: string;
+    enabled: boolean;
+    created_at: number;
+    updated_at: number;
+  };
+  /** Set when the mutation did not do what it appears to do (#128). */
+  warning?: string;
+}
+
+/**
+ * The row mutations (#128): toggle, rename, delete. None of them carries a
+ * secret, so none needs the one-shot cache treatment — the answers go
+ * through the usual invalidate-and-refetch.
+ */
+async function mutateCallerKey<T>(
+  session: AdminSession,
+  path: string,
+  init: { method: string; body?: unknown }
+): Promise<T> {
+  const result = await apiFetch<T>(path, {
+    method: init.method,
+    body: init.body,
+    adminKey: session.adminKey,
+    authToken: session.bearerToken,
+  });
+  if (!result.ok) throw toError(result);
+  return result.data as T;
+}
+
+/**
+ * Factory for the caller-key row mutations (#128): toggle, rename, delete.
+ * They share one shape — a mutateCallerKey call to a per-key path, then
+ * invalidate the list, then surface a 401 to onRefused — so they are built
+ * here rather than restated. None carries a secret, so none needs the
+ * one-shot cache treatment the create/rotate hooks have.
+ */
+function useCallerKeyMutation<TVariables, TResponse>(
+  session: AdminSession,
+  name: string,
+  request: (session: AdminSession, variables: TVariables) => Promise<TResponse>,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: [...ADMIN_MUTATION_KEY, name],
+    mutationFn: (variables: TVariables) => request(session, variables),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY }),
+    onError: (error: AdminApiError) => {
+      if (error.status === 401) onRefused?.(error);
+    },
+  });
+}
+
+export function useToggleCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  return useCallerKeyMutation(
+    session,
+    "toggle-caller-key",
+    (s, v: { keyId: number }) =>
+      mutateCallerKey<CallerKeyMutationResponse>(
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}/toggle`,
+        { method: "POST" }
+      ),
+    onRefused
+  );
+}
+
+export function useRenameCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  return useCallerKeyMutation(
+    session,
+    "rename-caller-key",
+    (s, v: { keyId: number; name: string }) =>
+      mutateCallerKey<CallerKeyMutationResponse>(
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}/rename`,
+        { method: "POST", body: { name: v.name } }
+      ),
+    onRefused
+  );
+}
+
+export function useDeleteCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  return useCallerKeyMutation(
+    session,
+    "delete-caller-key",
+    (s, v: { keyId: number }) =>
+      mutateCallerKey<{ deleted: boolean; id: number; warning?: string }>(
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}`,
+        { method: "DELETE" }
+      ),
+    onRefused
+  );
 }
 
 export interface AddKeyVariables {

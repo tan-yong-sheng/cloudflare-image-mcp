@@ -30,7 +30,7 @@ export interface PoolRow {
   enabled: boolean;
 }
 
-export interface PoolLoaderDeps {
+interface PoolLoaderDeps {
   readRows: () => Promise<PoolRow[]>;
   openEnvelope: (envelope: string, keyMaterial: string) => Promise<string>;
 }

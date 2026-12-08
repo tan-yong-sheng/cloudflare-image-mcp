@@ -13,6 +13,8 @@ import {
 } from "./image-generator.js";
 import { ProviderPool, type PoolKey } from "./provider-pool.js";
 import { ProviderPools, type ProviderPoolEntry } from "./provider-pools.js";
+import { isModelServable, listServableModels } from "./provider-pools.js";
+import { StorageError } from "./r2-storage.js";
 import type { ExposureOverlay } from "../config/exposure-overlay.js";
 import {
   RestAITransport,
@@ -20,6 +22,8 @@ import {
   type ImageStore,
 } from "./generation-adapters.js";
 import type { Env, ModelConfig } from "../types.js";
+import { listModels as listRegistryModels } from "../config/models.js";
+import { fakePools } from "../test-utils/fixtures.js";
 
 const TEXT_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const IMG2IMG_MODEL = "@cf/lykon/dreamshaper-8-lcm";
@@ -105,6 +109,19 @@ function setup() {
   return { generator, transport, store };
 }
 
+function setupWithPools(pools: ProviderPools) {
+  const transport = new MemoryTransport();
+  const store = new MemoryStore();
+  const env = {
+    CLOUDFLARE_ACCOUNT_ID: "account",
+    CLOUDFLARE_API_TOKEN: "token",
+    IMAGE_EXPIRY_HOURS: "24",
+    IMAGE_BUCKET: {},
+  } as unknown as Env;
+  const generator = new ImageGeneratorService(env, { transport, store, pools });
+  return { generator, transport, store };
+}
+
 function textRequest(
   overrides: Partial<GenerationRequest> = {}
 ): GenerationRequest {
@@ -133,6 +150,32 @@ describe("listModels delegation (C3)", () => {
         cfg.editCapabilities ?? null
       );
     }
+  });
+
+  test("servableOnly filters to models with servable credentials", () => {
+    const { generator } = setupWithPools(fakePools());
+    // fakePools() only provides cloudflare-rest credentials
+    // Cloudflare models (10) are servable; Agnes models (3) are not
+    const allModels = generator.listModels();
+    const servableModels = generator.listModels({ servableOnly: true });
+    expect(servableModels.length).toBe(10); // Cloudflare models only
+    expect(allModels.length).toBe(13); // Cloudflare + Agnes models
+
+    // Empty pool: no servable models
+    const emptyPools = new ProviderPools([]);
+    const { transport, store } = setup();
+    const generatorWithEmptyPool = new ImageGeneratorService(
+      {
+        CLOUDFLARE_ACCOUNT_ID: "account",
+        CLOUDFLARE_API_TOKEN: "token",
+        IMAGE_EXPIRY_HOURS: "24",
+        IMAGE_BUCKET: {},
+      } as unknown as Env,
+      { transport, store, pools: emptyPools }
+    );
+    expect(
+      generatorWithEmptyPool.listModels({ servableOnly: true })
+    ).toHaveLength(0);
   });
 });
 
@@ -199,7 +242,7 @@ describe("runOnce text-to-image", () => {
     expect(result.base64Data).toBe(HELLO_B64);
   });
 
-  test("unknown model returns an error envelope", async () => {
+  test("unknown model returns an error envelope (ADR-004 / #159: 404 model_not_found)", async () => {
     const { generator, transport, store } = setup();
 
     const result = await generator.runOnce(
@@ -210,9 +253,148 @@ describe("runOnce text-to-image", () => {
       success: false,
       error: "Unknown model: @cf/nope/missing",
       validationError: true,
+      errorCode: "model_not_found",
     });
     expect(transport.calls).toHaveLength(0);
     expect(store.uploads).toHaveLength(0);
+  });
+
+  test("model with no servable credential returns 503 provider_unavailable (ADR-004 / #159)", async () => {
+    // Build a pools object where TEXT_MODEL's transport (cloudflare-rest) has no entries
+    const emptyPool = new ProviderPool([], { source: "d1" });
+    const pools = new ProviderPools([
+      {
+        providerId: "test-provider",
+        transport: "cloudflare-rest", // TEXT_MODEL uses this transport
+        pool: emptyPool,
+      },
+    ]);
+    const { generator, transport, store } = setupWithPools(pools);
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.error).toContain("no servable credential");
+    expect(result.servableModels).toBeDefined();
+    expect(transport.calls).toHaveLength(0);
+    expect(store.uploads).toHaveLength(0);
+  });
+
+  test("upstream transport failure returns no errorCode (maps to 502) (ADR-004 / #159)", async () => {
+    const { generator, transport } = setup();
+    transport.enqueueError("Cloudflare AI API error (500): boom");
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Cloudflare AI API error (500): boom");
+    expect(result.errorCode).toBeUndefined(); // No errorCode = operational 502
+  });
+
+  test("provider_unavailable includes servable models list (ADR-004 / #159)", async () => {
+    // Build a pools object where cloudflare-rest has no entries
+    const emptyPool = new ProviderPool([], { source: "d1" });
+    const pools = new ProviderPools([
+      {
+        providerId: "test-provider",
+        transport: "cloudflare-rest",
+        pool: emptyPool,
+      },
+    ]);
+    const { generator } = setupWithPools(pools);
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.servableModels).toBeDefined();
+    // Since no pools are servable, listServableModels should return empty
+    expect(result.servableModels).toEqual([]);
+  });
+
+  test("provider_unavailable servableModels respects the exposure overlay", async () => {
+    // cloudflare-rest is servable (fakePools), the Agnes transport is not,
+    // so an Agnes request 503s with the servable list. The overlay disables
+    // one servable model: it must not be advertised (Kody #163).
+    const overlay: ExposureOverlay = new Map([
+      [
+        IMG2IMG_MODEL,
+        { enabled: false, alias: null, isDefault: false, excludedScopes: [] },
+      ],
+    ]);
+    const env = {
+      CLOUDFLARE_ACCOUNT_ID: "account",
+      CLOUDFLARE_API_TOKEN: "token",
+      IMAGE_EXPIRY_HOURS: "24",
+      IMAGE_BUCKET: {},
+    } as unknown as Env;
+    const generator = new ImageGeneratorService(env, {
+      transport: new MemoryTransport(),
+      store: new MemoryStore(),
+      pools: fakePools(),
+      exposureOverlay: overlay,
+    });
+
+    const result = await generator.runOnce({
+      modelId: "agnes-image-2.5-flash",
+      prompt: "a cat",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.servableModels).toContain(TEXT_MODEL);
+    expect(result.servableModels).not.toContain(IMG2IMG_MODEL);
+  });
+
+  test("a model whose only credential is cooling down reports a retry hint", async () => {
+    // fakePools wires TEXT_MODEL's transport (cloudflare-rest) to one key;
+    // park it so the runOnce gate, not the transport, rejects the request.
+    const pools = fakePools();
+    const pool = pools.forTransport("cloudflare-rest");
+    expect(pool).toBeDefined();
+    pool!.reportFailure("test-key-1", Date.now(), 60_000);
+
+    const { generator, transport, store } = setupWithPools(pools);
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.error).toContain("cooling down");
+    expect(result.error).toMatch(/retry in \d+ms/);
+    // The gate rejects before any transport call or upload.
+    expect(transport.calls).toHaveLength(0);
+    expect(store.uploads).toHaveLength(0);
+  });
+
+  test("storage failure is internal_error, not an upstream failure", async () => {
+    const { generator, store } = setup();
+    store.uploadImage = async () => {
+      throw new StorageError("image upload failed");
+    };
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("internal_error");
+    // The message is generic: no storage detail reaches the API.
+    expect(result.error).toBe("Image storage failed");
+    expect(result.error).not.toContain("R2");
+  });
+
+  test("a malformed provider payload is not a storage error", async () => {
+    const { generator, store } = setup();
+    // A base64 decode failure inside the store is the provider's fault and
+    // must not be reported as our internal_error (which would be a 500).
+    store.uploadImage = async () => {
+      throw new Error("InvalidCharacterError: malformed base64");
+    };
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBeUndefined();
+    expect(result.error).toMatch(/malformed base64/);
   });
 
   test("empty transport result returns a no-image error", async () => {
@@ -224,18 +406,6 @@ describe("runOnce text-to-image", () => {
     expect(result).toEqual({
       success: false,
       error: "No image in model response",
-    });
-  });
-
-  test("transport failures surface as error envelopes", async () => {
-    const { generator, transport } = setup();
-    transport.enqueueError("Cloudflare AI API error (500): boom");
-
-    const result = await generator.runOnce(textRequest());
-
-    expect(result).toEqual({
-      success: false,
-      error: "Cloudflare AI API error (500): boom",
     });
   });
 
@@ -663,6 +833,7 @@ describe("database-only credential wiring (ADR-001)", () => {
     // Production-shaped fix: with no servable credentials the service used
     // to build a real transport with zero accounts, and its bare
     // `throw lastError` produced { error: "null" } in the API envelope.
+    // ADR-004 / #159: now surfaces "has no servable credential" with errorCode.
     const svc = new ImageGeneratorService(minimalEnv, {
       store: new MemoryStore(),
       pools: poolsOf(new ProviderPool([], { source: "d1" })),
@@ -672,9 +843,8 @@ describe("database-only credential wiring (ADR-001)", () => {
 
     expect(result.success).toBe(false);
     expect(String(result.error)).not.toBe("null");
-    expect(String(result.error)).toContain(
-      "No AI provider credentials configured"
-    );
+    expect(String(result.error)).toContain("no servable credential");
+    expect(result.errorCode).toBe("provider_unavailable");
   });
 
   // AC5-response fix (#72): "zero-secret-character assertions on logs AND

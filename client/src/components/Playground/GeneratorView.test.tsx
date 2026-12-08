@@ -209,6 +209,36 @@ describe("the generator", () => {
     ).toBe(true);
   });
 
+  it("says it is loading models while the registry request is in flight", async () => {
+    // The picker's tooltip must not claim "No servable models" before the
+    // registry has answered: during loading the reason is unknown.
+    let releaseModels: (() => void) | null = null;
+    const modelsPending = new Promise<void>((resolve) => {
+      releaseModels = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path === "/api/internal/models") {
+          await modelsPending;
+          return jsonResponse(true, MODELS);
+        }
+        return jsonResponse(true, {});
+      })
+    );
+    renderGenerator();
+
+    await waitFor(() =>
+      expect(document.getElementById("model")).not.toBeNull()
+    );
+    expect(document.getElementById("model")?.getAttribute("title")).toBe(
+      "Loading models..."
+    );
+    releaseModels!();
+    await ready();
+  });
+
   it("offers the size and steps controls the selected model declares", async () => {
     stubApi();
     renderGenerator();
