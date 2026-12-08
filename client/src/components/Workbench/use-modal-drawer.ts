@@ -102,7 +102,7 @@ export function useModalDrawer({
           '[aria-current="page"]'
         );
         const visibleTarget =
-          currentSpace?.offsetParent !== null
+          currentSpace && currentSpace.offsetParent !== null
             ? currentSpace
             : Array.from(
                 drawer.querySelectorAll<HTMLElement>(

@@ -579,15 +579,65 @@ describe("rotating a caller key (#127)", () => {
 
     await user.click(document.getElementById("adminLock") as HTMLElement);
     await unlock(user, "replacement-management-key");
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-2") as HTMLElement
+    );
 
     finishRotate(
       jsonResponse({ error: { message: "old session rotate failed" } }, 500)
     );
 
-    await waitFor(() => expect(screen.getByText("Laptop")).toBeTruthy());
+    await waitFor(() =>
+      expect(document.getElementById("callerKeyConfirmOk")).not.toBeDisabled()
+    );
+    expect(screen.getByText(/Rotate "CI"\?/)).toBeTruthy();
     expect(
       document.getElementById("apiKeysError")?.textContent ?? ""
     ).not.toContain("old session rotate failed");
+    expect(document.getElementById("callerKeyCreated")).toBeNull();
+  });
+
+  it("keeps a new rotate dialog open when an old session succeeds", async () => {
+    let finishRotate!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && path.includes("/rotate")) {
+        return new Promise<Response>((resolve) => {
+          finishRotate = resolve;
+        });
+      }
+      if (path === "/api/admin/caller-keys") {
+        return Promise.resolve(jsonResponse(CALLER_KEYS));
+      }
+      if (path === "/api/admin/health") {
+        return Promise.resolve(jsonResponse(HEALTH));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderApiKeysPage();
+    await unlock(user);
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-1") as HTMLElement
+    );
+    await user.click(
+      document.getElementById("callerKeyConfirmOk") as HTMLElement
+    );
+
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await unlock(user, "replacement-management-key");
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-2") as HTMLElement
+    );
+
+    finishRotate(jsonResponse(ROTATED));
+
+    await waitFor(() =>
+      expect(document.getElementById("callerKeyConfirmOk")).not.toBeDisabled()
+    );
+    expect(screen.getByText(/Rotate "CI"\?/)).toBeTruthy();
     expect(document.getElementById("callerKeyCreated")).toBeNull();
   });
 });

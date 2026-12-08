@@ -37,10 +37,11 @@ interface AdminKeyContextValue {
   /** The management key, or null while the panel is locked. */
   adminKey: string | null;
   /**
-   * Identifies one unlock session. It changes on every unlock, so the
-   * cache never carries one session's health payload into another.
+   * Identifies the current unlock session. It changes when a session
+   * starts or ends so late async callbacks cannot update a newer session.
    */
   sessionId: number;
+  isCurrentSession: (sessionId: number) => boolean;
   unlock: (key: string) => void;
   lock: () => void;
 }
@@ -51,16 +52,30 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
   const keyRef = useRef<string | null>(null);
   const [adminKey, setAdminKey] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState(0);
+  const sessionIdRef = useRef(0);
   const queryClient = useQueryClient();
-
-  const unlock = useCallback((key: string) => {
-    keyRef.current = key;
-    setAdminKey(key);
-    setSessionId((current) => current + 1);
+  const advanceSession = useCallback(() => {
+    sessionIdRef.current += 1;
+    setSessionId(sessionIdRef.current);
   }, []);
+  const isCurrentSession = useCallback(
+    (candidate: number) =>
+      keyRef.current !== null && sessionIdRef.current === candidate,
+    []
+  );
+
+  const unlock = useCallback(
+    (key: string) => {
+      keyRef.current = key;
+      setAdminKey(key);
+      advanceSession();
+    },
+    [advanceSession]
+  );
 
   const lock = useCallback(() => {
     keyRef.current = null;
+    advanceSession();
     setAdminKey(null);
     // The credential metadata the panel fetched goes with the key: a
     // locked panel must leave nothing behind to read. The caller-key list
@@ -77,8 +92,8 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ adminKey, sessionId, unlock, lock }),
-    [adminKey, sessionId, unlock, lock]
+    () => ({ adminKey, sessionId, isCurrentSession, unlock, lock }),
+    [adminKey, sessionId, isCurrentSession, unlock, lock]
   );
 
   return (

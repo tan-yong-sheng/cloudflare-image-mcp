@@ -40,7 +40,7 @@ interface ApiKeysPageProps {
  */
 export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const session = useAdminSession();
-  const { adminKey, lock } = useAdminKey();
+  const { adminKey, isCurrentSession, lock } = useAdminKey();
   const { logout } = useAuth();
 
   // Every piece of one-shot secret material this page holds. Teardown
@@ -58,10 +58,6 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const [notice, setNotice] = useState<string | null>(null);
 
   const clearSecretState = useCallback(() => {
-    // Synchronous invalidation first: the state updates below are applied
-    // on the next render, and a request that resolves before then must
-    // already see the session as over.
-    unlockedRef.current = false;
     setCreated(null);
     setRotating(null);
     setDeleting(null);
@@ -96,27 +92,6 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const panelError = mutationError ?? readError;
   const setPanelError = setMutationError;
   const handledError = useRef<unknown>(null);
-  // Whether the panel is unlocked right now, read from an async
-  // continuation that may outlive the render it started in (review M2:
-  // a create/rotate that resolves after a lock must not put the plaintext
-  // back into state).
-  // Read by async continuations that may outlive the render they started
-  // in. Teardown sets it false SYNCHRONOUSLY: `lock()` only schedules a
-  // state update, so a promise resolving in that window would otherwise
-  // pass the guard and put the plaintext back after the teardown
-  // (review round 2).
-  const unlockedRef = useRef(false);
-  const sessionIdRef = useRef(session.sessionId);
-  sessionIdRef.current = session.sessionId;
-  useEffect(() => {
-    unlockedRef.current = adminKey !== null;
-  }, [adminKey]);
-  const isCurrentSession = useCallback(
-    (sessionId: number) =>
-      unlockedRef.current && sessionIdRef.current === sessionId,
-    []
-  );
-
   // Locking ends the session from anywhere - the rail's lock button, the
   // sign-out, or a key the server refused - and the one-shot secret goes
   // with it. A created or rotated secret is shown exactly once; leaving
@@ -362,8 +337,8 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
           const requestSessionId = session.sessionId;
           try {
             const result = await rotateKey.mutateAsync({ keyId: rotating.id });
-            setRotating(null);
             if (!isCurrentSession(requestSessionId)) return;
+            setRotating(null);
             setCreated({
               kind: "rotated",
               name: result.key.name,
