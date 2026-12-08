@@ -90,6 +90,27 @@ export function useModalDrawer({
     if (!media) return;
     const onBreakpointChange = (event: MediaQueryListEvent) => {
       if (!event.matches) return;
+      const drawer = drawerRef.current;
+      const active = document.activeElement;
+      if (
+        drawer &&
+        active instanceof HTMLElement &&
+        drawer.contains(active) &&
+        active.offsetParent === null
+      ) {
+        const currentSpace = drawer.querySelector<HTMLElement>(
+          '[aria-current="page"]'
+        );
+        const visibleTarget =
+          currentSpace?.offsetParent !== null
+            ? currentSpace
+            : Array.from(
+                drawer.querySelectorAll<HTMLElement>(
+                  'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )
+              ).find((item) => item !== active && item.offsetParent !== null);
+        visibleTarget?.focus();
+      }
       restoreFocusRef.current = false;
       onClose();
     };

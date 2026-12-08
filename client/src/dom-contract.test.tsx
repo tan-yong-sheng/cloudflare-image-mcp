@@ -470,6 +470,7 @@ describe("the workbench's DOM contract", () => {
       "offsetParent"
     );
     let breakpointListener: ((event: MediaQueryListEvent) => void) | undefined;
+    let desktopLayout = false;
     const media = {
       matches: false,
       media: "(min-width: 768px)",
@@ -489,6 +490,7 @@ describe("the workbench's DOM contract", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetParent", {
       configurable: true,
       get(this: HTMLElement) {
+        if (desktopLayout && this.classList.contains("md:hidden")) return null;
         return this.classList.contains("max-md:hidden") ? null : document.body;
       },
     });
@@ -511,31 +513,22 @@ describe("the workbench's DOM contract", () => {
 
       const nav = document.getElementById("adminNav") as HTMLElement;
       expect(nav.getAttribute("role")).toBe("dialog");
-      const focusables = Array.from(
-        nav.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )
-      ).filter(
-        (element) =>
-          element.offsetParent !== null || element === document.activeElement
-      );
-      const first = focusables[0];
-      focusables[focusables.length - 1].focus();
+      const closeButton = screen.getByRole("button", { name: /Close menu/i });
+      closeButton.focus();
 
       Object.defineProperty(window, "innerWidth", {
         value: 800,
         writable: true,
         configurable: true,
       });
+      desktopLayout = true;
       breakpointListener?.({ matches: true } as MediaQueryListEvent);
 
       await waitFor(() => expect(nav.getAttribute("role")).toBeNull());
       expect(nav.getAttribute("aria-modal")).toBeNull();
-      // The focused nav item stays in the now-visible rail; the hidden
-      // mobile menu button does not steal focus during the resize.
-      expect(nav.contains(document.activeElement)).toBe(true);
-      await user.tab();
-      expect(document.activeElement).not.toBe(first);
+      expect(document.activeElement).toBe(
+        document.getElementById("adminNav-admin")
+      );
     } finally {
       if (matchMediaDescriptor) {
         Object.defineProperty(window, "matchMedia", matchMediaDescriptor);
