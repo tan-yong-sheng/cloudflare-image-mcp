@@ -16,7 +16,6 @@ import {
   fakePools,
   firstProviderBody,
   stubInference,
-  fakeBucket,
 } from "../test-utils/fixtures.js";
 import { ProviderPools } from "../services/provider-pools.js";
 
@@ -568,13 +567,7 @@ describe("GET /v1/models contract", () => {
   test("list returns empty when no servable credentials", async () => {
     // Use the fixtures approach to create empty pools
     const emptyPools = new ProviderPools([]);
-    const endpoint = new OpenAIEndpoint(
-      {
-        IMAGE_BUCKET: fakeBucket(),
-        IMAGE_EXPIRY_HOURS: "24",
-      },
-      { pools: emptyPools }
-    );
+    const endpoint = new OpenAIEndpoint(fakeEnv(), { pools: emptyPools });
     const res = await endpoint.handle(new Request(`${ORIGIN}/v1/models`));
     const body = (await res.json()) as any;
     expect(body.data).toHaveLength(0);
