@@ -303,4 +303,56 @@ describe("the workbench's DOM contract", () => {
     // what "one session across the two screens" means.
     expect(document.getElementById("adminGate")?.className).toContain("hidden");
   });
+
+  it("labels the mobile drawer, which has no room for an icon-only rail", async () => {
+    // A phone collapses the rail by default, but the drawer is the only
+    // navigation on a small screen: its links must carry their labels, not
+    // just their icons, or they have no accessible name at all.
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await waitFor(() =>
+        expect(
+          document.getElementById("adminNavSpaces")?.className
+        ).not.toContain("hidden")
+      );
+
+      // Collapsed, the rail hides its labels; the drawer must not.
+      expect(
+        document.getElementById("adminNav-admin")?.textContent
+      ).not.toContain("Provider credentials");
+
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      expect(document.getElementById("adminNav-admin")?.textContent).toContain(
+        "Provider credentials"
+      );
+      expect(
+        document.getElementById("adminNav-admin-api-keys")?.textContent
+      ).toContain("API keys");
+      expect(document.getElementById("adminLock")?.textContent).toContain(
+        "Lock"
+      );
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
 });

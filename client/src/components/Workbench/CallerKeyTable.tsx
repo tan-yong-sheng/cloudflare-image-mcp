@@ -84,7 +84,7 @@ export function CallerKeyTable({
   return (
     <section
       id="adminCallerKeysSection"
-      className="card p-6"
+      className="card p-6 overflow-x-auto"
       aria-label="API keys"
     >
       <table className="w-full text-sm">

@@ -107,6 +107,11 @@ export function AdminShell({ route }: { route: AdminRoute }) {
 
   const unlocked = adminKey !== null;
 
+  // The collapsed rail is a desktop/tablet preference. The mobile drawer is
+  // the only navigation on a small screen, so it stays expanded: collapsing
+  // it would leave icon-only links with no label and no accessible name.
+  const compactRail = sidebarCollapsed && !mobileMenuOpen;
+
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
@@ -193,7 +198,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
           mobileMenuOpen
             ? "translate-x-0 shadow-2xl"
             : "-translate-x-full md:translate-x-0"
-        } ${sidebarCollapsed ? "md:w-20" : "w-72 md:w-56 lg:w-60"}`}
+        } ${compactRail ? "md:w-20" : "w-72 md:w-56 lg:w-60"}`}
       >
         {/*
           Collapse / expand handle. It straddles the rail border at mid
@@ -242,7 +247,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
         {/* Brand Header */}
         <div
           className={`flex items-center px-3 py-4 border-b border-border/60 mb-2 ${
-            sidebarCollapsed ? "md:justify-center" : "justify-between gap-3"
+            compactRail ? "md:justify-center" : "justify-between gap-3"
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -277,7 +282,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
             href="#"
             aria-label="Back to the playground"
             className={`flex items-center min-h-[48px] h-12 px-3 py-3 rounded-lg text-sm text-text-light hover:text-text hover:bg-[var(--secondary)] transition-colors duration-150 ${
-              sidebarCollapsed ? "md:justify-center" : "gap-3"
+              compactRail ? "md:justify-center" : "gap-3"
             }`}
             onClick={() => setMobileMenuOpen(false)}
           >
@@ -322,7 +327,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
                     aria-current={active ? "page" : undefined}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center min-h-[48px] h-12 px-3 py-3 rounded-lg text-sm transition-colors duration-150 relative ${
-                      sidebarCollapsed ? "md:justify-center" : "gap-3"
+                      compactRail ? "md:justify-center" : "gap-3"
                     } ${
                       active
                         ? "font-medium text-primary dark:text-primary-light bg-[rgba(var(--primary-rgb),0.12)]"
@@ -339,7 +344,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
                           : "opacity-80"
                       }`}
                     />
-                    {!sidebarCollapsed && (
+                    {!compactRail && (
                       <span className="flex-1 truncate">{space.label}</span>
                     )}
                     {space.badge !== undefined &&
@@ -374,7 +379,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
             type="button"
             aria-label="Lock the administrative area"
             className={`w-full flex items-center min-h-[48px] h-12 px-3 py-3 rounded-lg text-sm text-text-light hover:text-text hover:bg-[var(--secondary)] transition-colors duration-150 ${
-              sidebarCollapsed ? "md:justify-center" : "gap-3"
+              compactRail ? "md:justify-center" : "gap-3"
             }${unlocked ? "" : " hidden"}`}
             onClick={() => {
               setMobileMenuOpen(false);
@@ -382,9 +387,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
             }}
           >
             <i className="fa-solid fa-lock flex-shrink-0 w-4 text-center" />
-            {!sidebarCollapsed && (
-              <span className="flex-1 text-left">Lock</span>
-            )}
+            {!compactRail && <span className="flex-1 text-left">Lock</span>}
           </button>
 
           {sidebarCollapsed && (

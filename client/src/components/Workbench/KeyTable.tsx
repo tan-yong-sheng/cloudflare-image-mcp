@@ -58,7 +58,7 @@ export function KeyTable({
   const rows = family ? keys.filter((key) => key.providerId === family.id) : [];
 
   return (
-    <section className="card p-6 flex-1 min-w-0">
+    <section className="card p-6 flex-1 min-w-0 overflow-x-auto">
       <div className="mb-4 pb-3 border-b border-gray-700 flex items-center justify-between">
         <h3
           id="adminFamilyName"
