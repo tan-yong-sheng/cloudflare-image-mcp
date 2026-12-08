@@ -89,6 +89,10 @@ unused implementation of the rotation ledger; the production path
 
 ## Note on CI
 
-No GitHub Actions run exists for this PR because it changes only a
-Markdown file; the bot checks (CodeRabbit, cubic) are the server-side
-signals and the local gates above are the evidence for the pass.
+Both workflows ran on this PR. `PR Checks` (`pr-checks.yml`) has no
+`paths` filter, so `Fast checks` ran and passed. The `E2E Tests` workflow
+ran its `E2E Gate Sentinel` job, which passed, while `Deploy staging (for
+E2E)` and `E2E Tests` skipped: they only execute for `prerelease/*`,
+`release/*` or the `e2e` label. So the executed checks are `Fast checks`
+and `E2E Gate Sentinel`, and the skipped ones are skipped by design rather
+than because this PR is documentation.
