@@ -9,7 +9,7 @@ import type { ModelConfig } from "../../api/types";
  * components, so it can be tested without a DOM.
  */
 
-export interface SliderBounds {
+interface SliderBounds {
   min: number;
   max: number;
   step: number;
@@ -107,7 +107,7 @@ export function deriveModelControls(
   };
 }
 
-export interface GenerationInput {
+interface GenerationInput {
   modelId: string;
   prompt: string;
   negativePrompt: string;
