@@ -5,8 +5,6 @@
  * and the Playwright config cannot disagree about which key is in play.
  */
 
-import { expect } from "@playwright/test";
-
 /**
  * Get API key from environment
  *
@@ -26,7 +24,7 @@ export function getApiKey(): string | undefined {
 /**
  * Get Authorization header value
  */
-export function getAuthorizationHeader(): string | undefined {
+function getAuthorizationHeader(): string | undefined {
   const apiKey = getApiKey();
   return apiKey ? `Bearer ${apiKey}` : undefined;
 }
@@ -37,21 +35,4 @@ export function getAuthorizationHeader(): string | undefined {
 export function getAuthHeaders(): Record<string, string> {
   const auth = getAuthorizationHeader();
   return auth ? { Authorization: auth } : {};
-}
-
-/**
- * Create request options with auth headers
- */
-export function withAuth(
-  options: { headers?: Record<string, string>; [key: string]: unknown } = {}
-): Record<string, unknown> {
-  const authHeaders = getAuthHeaders();
-
-  return {
-    ...options,
-    headers: {
-      ...authHeaders,
-      ...options.headers,
-    },
-  };
 }
