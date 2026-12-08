@@ -6,7 +6,8 @@
 // that cannot parse returns 400 invalid_request_error, never a 500.
 
 import { describe, expect, test } from "vitest";
-import { OpenAIEndpoint } from "./openai-endpoint.js";
+import { OpenAIEndpoint, statusForUnexpectedError } from "./openai-endpoint.js";
+import { OpenAITransportError } from "../services/openai-transport.js";
 import type { Env } from "../types.js";
 
 function endpoint(): OpenAIEndpoint {
@@ -130,5 +131,14 @@ describe("collection-phase caller input", () => {
     expect(body.error.type).toBe("invalid_request_error");
     expect(body.error.code).toBeNull();
     expect(String(body.error.message)).toMatch(/multipart/i);
+  });
+});
+
+describe("unexpected throws map to the right status", () => {
+  test("a provider transport error is 502, any other throw is 500", () => {
+    expect(
+      statusForUnexpectedError(new OpenAITransportError("upstream", "retry"))
+    ).toBe(502);
+    expect(statusForUnexpectedError(new Error("boom"))).toBe(500);
   });
 });

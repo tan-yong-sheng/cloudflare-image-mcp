@@ -334,9 +334,11 @@ export function GeneratorView() {
               unavailableReason={
                 models.isError
                   ? "Could not load models"
-                  : !credentialsConfigured
-                    ? "No API keys configured"
-                    : "No servable models for the configured credentials"
+                  : models.isPending
+                    ? "Loading models..."
+                    : !credentialsConfigured
+                      ? "No API keys configured"
+                      : "No servable models for the configured credentials"
               }
               error={
                 models.isError

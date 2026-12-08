@@ -9,7 +9,7 @@
 
 import type { Env, ModelConfig, ParsedParams } from "../types.js";
 import { ParamParser } from "./param-parser.js";
-import { R2StorageService } from "./r2-storage.js";
+import { R2StorageService, StorageError } from "./r2-storage.js";
 import {
   ProviderPools,
   isModelServable,
@@ -553,6 +553,9 @@ export class ImageGeneratorService {
 
     // Upload to R2 storage. A storage fault is ours, not the provider's:
     // name it internal_error so the endpoint answers 500, not 502 (ADR-004).
+    // Only a typed StorageError counts: anything else (e.g. a malformed
+    // provider payload that fails base64 decoding) is an upstream fault and
+    // must stay a 502.
     let uploadResult;
     try {
       uploadResult = await this.store.uploadImage(
@@ -566,9 +569,22 @@ export class ImageGeneratorService {
         }
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Image storage failed: ${message}`);
-      return { success: false, error: message, errorCode: "internal_error" };
+      if (error instanceof StorageError) {
+        // Log a sanitized reason; the caller gets a generic message so no
+        // storage detail (paths, bucket names) reaches the API.
+        console.error(
+          `Image storage failed: ${
+            error.cause instanceof Error ? error.cause.name : "unknown error"
+          }`
+        );
+        return {
+          success: false,
+          error: "Image storage failed",
+          errorCode: "internal_error",
+        };
+      }
+      // Not ours: rethrow so the upstream path reports 502.
+      throw error;
     }
 
     return {

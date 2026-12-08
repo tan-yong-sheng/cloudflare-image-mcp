@@ -571,8 +571,6 @@ describe("GET /v1/models contract", () => {
     const endpoint = new OpenAIEndpoint(
       {
         IMAGE_BUCKET: fakeBucket(),
-        CLOUDFLARE_API_TOKEN: "test-token",
-        CLOUDFLARE_ACCOUNT_ID: "test-account",
         IMAGE_EXPIRY_HOURS: "24",
       },
       { pools: emptyPools }

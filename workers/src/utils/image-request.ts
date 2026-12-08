@@ -107,10 +107,10 @@ function requireModel(raw: unknown): string {
     });
   }
   if (typeof raw !== "string") {
-    throw new CollectionError(
-      "model must be a string: the model id, or null to omit it",
-      { code: "model_required", param: "model" }
-    );
+    throw new CollectionError("model must be a string: the model id", {
+      code: "model_required",
+      param: "model",
+    });
   }
   if (raw.trim() === "") {
     throw new CollectionError("model is required", {

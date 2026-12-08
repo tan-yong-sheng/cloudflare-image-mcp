@@ -14,6 +14,7 @@ import {
 import { ProviderPool, type PoolKey } from "./provider-pool.js";
 import { ProviderPools, type ProviderPoolEntry } from "./provider-pools.js";
 import { isModelServable, listServableModels } from "./provider-pools.js";
+import { StorageError } from "./r2-storage.js";
 import type { ExposureOverlay } from "../config/exposure-overlay.js";
 import {
   RestAITransport,
@@ -349,14 +350,31 @@ describe("runOnce text-to-image", () => {
   test("storage failure is internal_error, not an upstream failure", async () => {
     const { generator, store } = setup();
     store.uploadImage = async () => {
-      throw new Error("R2 unavailable");
+      throw new StorageError("image upload failed");
     };
 
     const result = await generator.runOnce(textRequest());
 
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe("internal_error");
-    expect(result.error).toContain("R2 unavailable");
+    // The message is generic: no storage detail reaches the API.
+    expect(result.error).toBe("Image storage failed");
+    expect(result.error).not.toContain("R2");
+  });
+
+  test("a malformed provider payload is not a storage error", async () => {
+    const { generator, store } = setup();
+    // A base64 decode failure inside the store is the provider's fault and
+    // must not be reported as our internal_error (which would be a 500).
+    store.uploadImage = async () => {
+      throw new Error("InvalidCharacterError: malformed base64");
+    };
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBeUndefined();
+    expect(result.error).toMatch(/malformed base64/);
   });
 
   test("empty transport result returns a no-image error", async () => {

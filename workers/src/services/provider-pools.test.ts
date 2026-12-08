@@ -231,21 +231,36 @@ describe("model availability rule", () => {
       },
     ]);
 
-    // Two servable models with a non-servable one between them: the output
-    // must keep input order, not pool iteration order.
+    // Three servable models whose input order differs from BOTH the
+    // alphabetical order and the pool order, so a pool-order or sorted
+    // implementation fails here instead of passing by accident.
     const ordered = [
-      { id: "first-cf", provider: "cf", inferenceProvider: "cloudflare-rest" },
-      { id: "no-pool", provider: "x", inferenceProvider: "other" },
       {
-        id: "second-agnes",
+        id: "z-agnes",
+        provider: "agnes",
+        inferenceProvider: "openai-compat",
+      },
+      {
+        id: "no-pool",
+        provider: "x",
+        inferenceProvider: "other",
+      },
+      {
+        id: "m-cloudflare",
+        provider: "cf",
+        inferenceProvider: "cloudflare-rest",
+      },
+      {
+        id: "a-agnes",
         provider: "agnes",
         inferenceProvider: "openai-compat",
       },
     ];
 
     expect(listServableModels(ordered, pools).map((m) => m.id)).toEqual([
-      "first-cf",
-      "second-agnes",
+      "z-agnes",
+      "m-cloudflare",
+      "a-agnes",
     ]);
     expect(listServableModels(models, pools).map((m) => m.id)).toEqual([
       "flux",

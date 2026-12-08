@@ -17,6 +17,7 @@ import {
   type CollectConfig,
 } from "../utils/image-request.js";
 import type { ExposureOverlay } from "../config/exposure-overlay.js";
+import { OpenAITransportError } from "../services/openai-transport.js";
 
 /**
  * The OpenAI `owned_by` value. Namespaced ids (@cf/{provider}/{model}) report
@@ -61,6 +62,14 @@ const VARIATIONS_CONFIG: CollectConfig = {
   // Default strength for variations (more faithful to original)
   defaults: { strength: 0.7 },
 };
+
+/**
+ * The status an unexpected throw maps to. A provider transport error is
+ * upstream's fault (502, ADR-004); anything else is ours (500).
+ */
+export function statusForUnexpectedError(error: unknown): 502 | 500 {
+  return error instanceof OpenAITransportError ? 502 : 500;
+}
 
 export class OpenAIEndpoint {
   private generator: ImageGeneratorService;
@@ -445,8 +454,9 @@ export class OpenAIEndpoint {
 
   /**
    * Create error response (catch-all for unexpected errors).
-   * ADR-004 / #159: this is an internal fault, so it stays 500 — 502 is
-   * reserved for upstream provider failures.
+   * ADR-004 / #159: 502 is reserved for upstream provider failures, so a
+   * thrown provider error (OpenAITransportError) still answers 502; every
+   * other throw is our own fault and stays 500.
    */
   private errorResponse(error: unknown): Response {
     const message = error instanceof Error ? error.message : String(error);
@@ -459,7 +469,7 @@ export class OpenAIEndpoint {
         },
       }),
       {
-        status: 500,
+        status: statusForUnexpectedError(error),
         headers: { ...this.corsHeaders, "Content-Type": "application/json" },
       }
     );

@@ -109,6 +109,20 @@ describe("collectInputImages from JSON", () => {
     }
   });
 
+  test("a non-string model throws model_required and says model must be a string", async () => {
+    const request = jsonRequest("/v1/images/generations", {
+      prompt: "a cyberpunk cat",
+      model: 42,
+    });
+    await expect(
+      collectInputImages(request, GENERATION_CONFIG)
+    ).rejects.toMatchObject({
+      name: "CollectionError",
+      message: "model must be a string: the model id",
+      code: "model_required",
+    });
+  });
+
   test("gathers generation input: prompt, CF params, no images", async () => {
     const request = jsonRequest("/v1/images/generations", {
       prompt: "a cyberpunk cat",

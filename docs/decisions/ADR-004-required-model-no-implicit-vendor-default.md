@@ -69,6 +69,7 @@ caller's behalf.
    | `model` not in the registry                        | 404                         | `model_not_found`      |
    | `model` known, provider has no servable credential | 503                         | `provider_unavailable` |
    | Upstream provider failure                          | 502                         | —                      |
+   | Our own fault (e.g. image storage)                 | 500                         | `internal_error`       |
 
    The 503 body names the requested model and the models that are servable, so
    the caller can correct without a second round trip.

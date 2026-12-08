@@ -279,11 +279,14 @@ The API returns standard HTTP status codes:
 
 | Code                   | Status | Meaning                                                    |
 | ---------------------- | ------ | ---------------------------------------------------------- |
-| `invalid_request`      | 400    | Malformed request or parameters (detail in message)        |
-| `model_required`       | 400    | No `model` (or `model`/`modelId`/`model_id`) given         |
+| `model_required`       | 400    | No `model` given, or it is not a string                    |
 | `model_not_found`      | 404    | The named model is unknown or disabled                     |
 | `internal_error`       | 500    | Our own fault (e.g. image storage), not the provider's     |
 | `provider_unavailable` | 503    | The model is known but no provider credential can serve it |
+
+Ordinary malformed requests and validation failures (bad JSON, missing
+prompt, bad count) answer `code: null` - there is no `invalid_request`
+code in this API.
 
 On `provider_unavailable` the error also carries `servable_models`, the
 list of model ids the deployment can currently serve (ADR-004).
