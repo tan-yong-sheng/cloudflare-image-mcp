@@ -149,6 +149,12 @@ describe("pool loader (F1)", () => {
       PROVIDER_DATA_KEY: "data-key",
       CLOUDFLARE_ACCOUNT_ID: "ignored-account",
       CLOUDFLARE_API_TOKEN: "ignored-token",
+      // Kept in the fixture on purpose: a regression that starts reading the
+      // old AI_ACCOUNTS blob again must fail here, not silently pass because
+      // the stub stopped carrying it.
+      AI_ACCOUNTS: JSON.stringify([
+        { account_id: "ignored", api_token: "ignored" },
+      ]),
     } as any;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {

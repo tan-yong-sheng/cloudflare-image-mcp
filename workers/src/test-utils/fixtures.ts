@@ -139,7 +139,7 @@ export function fakeBucket(): R2Bucket {
   } as unknown as R2Bucket;
 }
 
-/** Minimal Env for contract tests: fake R2, dummy inference credentials. */
+/** Minimal Env for contract tests: fake R2 bucket and a credential data key. */
 export function fakeEnv(): Env {
   return {
     IMAGE_BUCKET: fakeBucket(),

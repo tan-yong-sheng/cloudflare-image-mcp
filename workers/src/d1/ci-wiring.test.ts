@@ -98,13 +98,15 @@ describe("migrations run before deploy (R1a)", () => {
   });
 
   test("deprecated credential vars stay out of the Worker's secrets", () => {
-    // ADR-001 made inference credentials database-only. The legacy
+    // ADR-001 made provider inference credentials database-only. The legacy
     // environment variable fallbacks (CLOUDFLARE_API_TOKEN,
-    // CLOUDFLARE_ACCOUNT_ID, AI_ACCOUNTS) have been removed from the
-    // Worker's Env interface and are no longer read. The CI still uses
-    // CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for wrangler itself,
-    // and AI_ACCOUNTS as a one-shot import source, but these never reach
-    // the Worker at runtime.
+    // CLOUDFLARE_ACCOUNT_ID, AI_ACCOUNTS) are gone from the Worker's Env and
+    // are no longer read at runtime. The workflow must also stop uploading
+    // them: `wrangler secret bulk` does not delete secrets already on a
+    // Worker, so leaving them in the payload re-adds them on every fresh
+    // deploy. The CI still uses CLOUDFLARE_ACCOUNT_ID and
+    // CLOUDFLARE_API_TOKEN for wrangler itself, and AI_ACCOUNTS as a one-shot
+    // import source, but those never reach the Worker.
     const from = WORKFLOW.indexOf("const required = {");
     const to = WORKFLOW.indexOf("npx wrangler secret bulk");
     expect(from).toBeGreaterThan(-1);
