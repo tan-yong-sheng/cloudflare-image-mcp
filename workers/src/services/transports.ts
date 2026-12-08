@@ -53,7 +53,7 @@ export class UnknownTransportError extends Error {
 }
 
 /** The error for "transport known, but nothing can serve it" (ADR-001). */
-export function noCredentialsError(transport: string): Error {
+function noCredentialsError(transport: string): Error {
   return new Error(
     `No AI provider credentials configured for transport "${transport}". ` +
       `Add credentials via admin UI at /#admin`

@@ -6,46 +6,44 @@
  * - production: Production Workers deployment
  */
 
+import { getApiKey, getAuthHeaders } from "./auth.js";
+
+// The auth helpers have one owner (auth.ts). Re-exported here so the
+// specs that already import the target module keep one import site, and
+// the key source cannot drift between them.
+export { getApiKey, getAuthHeaders };
+
 export type TestTarget = "staging" | "production";
 
 export interface TargetConfig {
   name: TestTarget;
   baseURL: string;
-  requiresAuth: boolean;
-  authType: "none" | "apikey" | "cloudflare";
 }
 
 /**
- * Get target configuration based on environment
+ * The Worker names per target. One owner: the e2e base URL and the
+ * deploy job both derive the URL from these names.
+ */
+const WORKER_NAMES: Record<TestTarget, string> = {
+  staging: "cloudflare-image-workers-staging",
+  production: "cloudflare-image-workers",
+};
+
+/**
+ * Get target configuration based on environment.
+ *
+ * TEST_TARGET only ever selects a name; the base URL override is read
+ * separately. An unknown value falls back to staging rather than
+ * throwing: a typo in CI should not fail the whole run before the
+ * first assertion.
  */
 export function getTargetConfig(): TargetConfig {
-  const target = (process.env.TEST_TARGET || "staging") as TestTarget;
-
-  switch (target) {
-    case "production":
-      return {
-        name: "production",
-        baseURL: process.env.TEST_BASE_URL || "",
-        requiresAuth: true,
-        authType: "apikey",
-      };
-
-    case "staging":
-      return {
-        name: "staging",
-        baseURL: process.env.TEST_BASE_URL || "",
-        requiresAuth: true,
-        authType: "apikey",
-      };
-
-    default:
-      return {
-        name: "staging",
-        baseURL: process.env.TEST_BASE_URL || "",
-        requiresAuth: true,
-        authType: "apikey",
-      };
-  }
+  const target = process.env.TEST_TARGET;
+  const name: TestTarget = target === "production" ? "production" : "staging";
+  return {
+    name,
+    baseURL: process.env.TEST_BASE_URL || "",
+  };
 }
 
 /**
@@ -67,69 +65,12 @@ export function getBaseURL(): string {
   }
 
   // For staging/production, construct URL from account ID
-  if (config.name === "staging" || config.name === "production") {
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-    if (!accountId) {
-      // Allow local execution without any env by falling back to a placeholder.
-      // CI/workflow should provide CLOUDFLARE_ACCOUNT_ID or TEST_BASE_URL.
-      return "https://example.invalid";
-    }
-
-    const workerName =
-      config.name === "staging"
-        ? "cloudflare-image-workers-staging"
-        : "cloudflare-image-workers";
-
-    return `https://${workerName}.${accountId}.workers.dev`;
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (!accountId) {
+    // Allow local execution without any env by falling back to a placeholder.
+    // CI/workflow should provide CLOUDFLARE_ACCOUNT_ID or TEST_BASE_URL.
+    return "https://example.invalid";
   }
 
-  // Should never reach here because staging/production must be handled above.
-  throw new Error("Unexpected TEST_TARGET configuration");
-}
-
-/**
- * Check if current target requires authentication
- */
-export function requiresAuth(): boolean {
-  return getTargetConfig().requiresAuth;
-}
-
-/**
- * Get the effective API key (single or first of comma-separated list).
- * CI typically derives API_KEY_EFFECTIVE and exports it as API_KEY.
- */
-export function getApiKey(): string | undefined {
-  return (
-    process.env.API_KEY?.trim() ||
-    process.env.API_KEYS?.split(",")[0]?.trim() ||
-    undefined
-  );
-}
-
-/**
- * Get auth headers if API key is available
- */
-export function getAuthHeaders(): Record<string, string> {
-  const config = getTargetConfig();
-
-  if (!config.requiresAuth) {
-    return {};
-  }
-
-  // Same key source as getApiKey above.
-  const apiKey = getApiKey();
-  if (apiKey) {
-    return { Authorization: `Bearer ${apiKey}` };
-  }
-
-  return {};
-}
-
-/**
- * Skip auth tests if target doesn't require auth
- */
-export function skipIfNoAuth(testFn: () => void | Promise<void>): void {
-  if (requiresAuth()) {
-    testFn();
-  }
+  return `https://${WORKER_NAMES[config.name]}.${accountId}.workers.dev`;
 }

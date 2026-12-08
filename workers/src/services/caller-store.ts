@@ -674,14 +674,14 @@ function validateOperatorSecret(secret: string): void {
 }
 
 /** The warning a disable/delete carries when the credential survives in env. */
-export const ENV_MIRROR_WARNING =
+const ENV_MIRROR_WARNING =
   "still live via API_KEYS — remove it from the deploy to revoke it";
 
 /**
  * The warning a delete carries when no enabled D1 key is left behind but
  * the deploy still carries API_KEYS values: only D1 callers lose access.
  */
-export const ENV_ONLY_WARNING =
+const ENV_ONLY_WARNING =
   "No enabled caller keys left — callers using D1 keys cannot authenticate; callers holding API_KEYS values still can.";
 
 /**
@@ -693,7 +693,7 @@ export const ENV_ONLY_WARNING =
  * decision 2's open posture, so the API accepts unauthenticated callers. The
  * old text announced the safe outcome during the unsafe one.
  */
-export const LOCKOUT_WARNING =
+const LOCKOUT_WARNING =
   "No enabled keys left and API_KEYS is not configured — /v1 and /mcp now accept unauthenticated callers. Add a key or configure API_KEYS to close the gate.";
 
 /**

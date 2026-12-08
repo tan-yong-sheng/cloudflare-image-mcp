@@ -1,23 +1,26 @@
 /**
  * Authentication utilities for E2E tests
  *
- * Provides helpers for testing authenticated endpoints
+ * Single home for the auth helpers: the key source lives here, so a spec
+ * and the Playwright config cannot disagree about which key is in play.
  */
 
-import { expect } from '@playwright/test';
+import { expect } from "@playwright/test";
 
 /**
  * Get API key from environment
+ *
+ * The first value of a comma-separated API_KEYS list, or undefined when
+ * nothing is configured. Empty values normalize to undefined: a caller
+ * that falls back on a placeholder key (the UI journey does) must not
+ * receive an empty string.
  */
 export function getApiKey(): string | undefined {
-  return process.env.API_KEY?.trim() || process.env.API_KEYS?.split(',')[0]?.trim();
-}
-
-/**
- * Check if API key is configured
- */
-export function hasApiKey(): boolean {
-  return !!getApiKey();
+  return (
+    process.env.API_KEY?.trim() ||
+    process.env.API_KEYS?.split(",")[0]?.trim() ||
+    undefined
+  );
 }
 
 /**
@@ -33,21 +36,7 @@ export function getAuthorizationHeader(): string | undefined {
  */
 export function getAuthHeaders(): Record<string, string> {
   const auth = getAuthorizationHeader();
-  return auth ? { 'Authorization': auth } : {};
-}
-
-/**
- * Validate that a response has 401 Unauthorized status
- */
-export function expectUnauthorized(response: { status(): number }): void {
-  expect(response.status()).toBe(401);
-}
-
-/**
- * Validate that a response has 403 Forbidden status
- */
-export function expectForbidden(response: { status(): number }): void {
-  expect(response.status()).toBe(403);
+  return auth ? { Authorization: auth } : {};
 }
 
 /**
@@ -65,11 +54,4 @@ export function withAuth(
       ...options.headers,
     },
   };
-}
-
-/**
- * Check if auth is available for conditional test skipping
- */
-export function shouldSkipAuthTest(): boolean {
-  return !getApiKey();
 }
