@@ -52,10 +52,16 @@ claim against the base revision rather than the test suite. Verdict:
 - `requiresAuth` was `true` in every branch of the old `switch`, so
   `getAuthHeaders` returning the header whenever a key exists is unchanged
   behavior;
-- `getApiKey` now returns `undefined` where it returned `""`; the only
-  caller that treats the result as a fallback (`?? "ui-e2e-placeholder-key"`)
-  treats both the same, and the old `getAuthHeaders` already discarded `""`
-  through a truthiness check.
+- `getApiKey` now returns `undefined` where it returned `""` for an empty
+  or whitespace-only `API_KEYS` first entry. `??` does **not** treat the
+  two alike: `"" ?? fallback` stays `""`, `undefined ?? fallback` yields
+  the fallback. So the change is observable at exactly one call site,
+  `spa.spec.ts`'s `getApiKey() ?? "ui-e2e-placeholder-key"`, which now
+  sends the placeholder instead of an empty password when `API_KEYS` is
+  set but empty. That is the intended fix (an empty login password is
+  never what the journey means), and it can only change a run that was
+  already failing. `getAuthHeaders` is unaffected: it discarded `""`
+  through a truthiness check before and after.
 
 ## Pass 3 — bot review (cubic)
 
@@ -72,11 +78,14 @@ All commands run at `8fb320d` plus the pass, and again at `45e0849`.
 - `cd workers && npm run check` — clean (`models:check`, `tsc --noEmit`,
   `tsconfig.test.json`). Counts nothing: it is a typecheck gate.
 - `cd workers && npx vitest run` — 37 files / 619 tests pass. Discovery
-  scope is every `*.test.ts` under `workers/src` that vitest's default
-  include picks up; the count moves when a test file is added, deleted or
-  renamed, or when a `test.each` table grows.
+  scope is `src/**/*.test.ts` under `workers/`, the include pattern set in
+  `workers/vitest.config.ts` (not vitest's default); the count moves when
+  a test file is added, deleted or renamed, or when a `test.each` table
+  grows.
 - `cd client && npm run check && npx vitest run` — 14 files / 169 tests
-  pass, same discovery rule under `client/src`.
+  pass. Discovery scope is `src/**/*.test.ts` and `src/**/*.test.tsx` under
+  `client/`, the include pattern set in `client/vite.config.ts`, so the
+  client also picks up `.tsx` suites. Same rule for what moves the count.
 - `cd e2e && npx tsc --noEmit` — clean. This is the gate that catches a
   removed export with a live caller, so it is the one that matters here.
 - `cd e2e && npx playwright test` — 72 failed / 2 skipped over the specs
@@ -98,18 +107,23 @@ admin e2e` and 1 says `... to run the workbench journey`; both throw
     assertion shape the reporter prints without one).
 
   The 72/2 split is the no-target baseline, not a pass, and it is why this
-  pass claims nothing about e2e runtime behavior. Any other count is the
-  signal.
+  pass claims nothing about e2e runtime behavior. A count alone is a weak
+  oracle: a new failing test and a previously failing test that starts
+  passing can leave it at 72/2. Read the individual failures against the
+  baseline, not just the totals — the two runs above have the same 72
+  failures with the same three causes.
 
 ## Merge risk
 
 **Low.** Two-way door, no runtime path, no migration, no flag. The workers
 and client edits only remove `export` keywords from symbols with no
-importer; the e2e edits touch the helper layer the Playwright suite reads,
-and the one semantic delta (`getApiKey` returning `undefined` for an empty
-entry) is absorbed by the single caller's `??` fallback. Reverting the pass
-itself is `git revert 45e0849`. This record is documentation: revert the
-PR #175 merge commit to drop it.
+importer; the e2e edits touch the helper layer the Playwright suite reads.
+The one semantic delta is `getApiKey` returning `undefined` for an empty
+`API_KEYS` first entry, which turns an empty login password into the
+placeholder at the single `spa.spec.ts` call site — observable only in a
+run that was already failing. Reverting the pass itself is
+`git revert 45e0849`. This record is documentation: revert the PR #175
+merge commit to drop it.
 
 ## Note on CI
 
@@ -117,3 +131,10 @@ The PR ran the full set: `Fast checks` and `E2E Gate Sentinel` (the two
 required checks) plus CodeRabbit, cubic and Kody. `E2E Tests` and
 `Deploy staging (for E2E)` skip on PRs by design — they run on
 `prerelease/*`, `release/*` or the `e2e` label.
+
+That label route only works on a same-repo PR: the `deploy_staging` and
+`e2e-tests` jobs require
+`github.event.pull_request.head.repo.full_name == github.repository`, so
+both skip on a fork PR. The `E2E Gate Sentinel` then sees the `e2e`
+label, treats the run as gated, and fails because the E2E result was
+`skipped`. A fork PR must therefore not carry the `e2e` label.
