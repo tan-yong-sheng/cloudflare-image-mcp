@@ -306,67 +306,80 @@ async function mutateCallerKey<T>(
   return result.data as T;
 }
 
-export function useToggleCallerKey(
+/**
+ * Factory for the caller-key row mutations (#128): toggle, rename, delete.
+ * They share one shape — a mutateCallerKey call to a per-key path, then
+ * invalidate the list, then surface a 401 to onRefused — so they are built
+ * here rather than restated. None carries a secret, so none needs the
+ * one-shot cache treatment the create/rotate hooks have.
+ */
+function useCallerKeyMutation<TVariables, TResponse>(
   session: AdminSession,
+  name: string,
+  request: (session: AdminSession, variables: TVariables) => Promise<TResponse>,
   onRefused?: (failure: AdminApiError) => void
 ) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationKey: [...ADMIN_MUTATION_KEY, "toggle-caller-key"],
-    mutationFn: (variables: { keyId: number }) =>
-      mutateCallerKey<CallerKeyMutationResponse>(
-        session,
-        `${ADMIN_CALLER_KEYS_PATH}/${variables.keyId}/toggle`,
-        { method: "POST" }
-      ),
+    mutationKey: [...ADMIN_MUTATION_KEY, name],
+    mutationFn: (variables: TVariables) => request(session, variables),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY }),
     onError: (error: AdminApiError) => {
       if (error.status === 401) onRefused?.(error);
     },
   });
+}
+
+export function useToggleCallerKey(
+  session: AdminSession,
+  onRefused?: (failure: AdminApiError) => void
+) {
+  return useCallerKeyMutation(
+    session,
+    "toggle-caller-key",
+    (s, v: { keyId: number }) =>
+      mutateCallerKey<CallerKeyMutationResponse>(
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}/toggle`,
+        { method: "POST" }
+      ),
+    onRefused
+  );
 }
 
 export function useRenameCallerKey(
   session: AdminSession,
   onRefused?: (failure: AdminApiError) => void
 ) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: [...ADMIN_MUTATION_KEY, "rename-caller-key"],
-    mutationFn: (variables: { keyId: number; name: string }) =>
+  return useCallerKeyMutation(
+    session,
+    "rename-caller-key",
+    (s, v: { keyId: number; name: string }) =>
       mutateCallerKey<CallerKeyMutationResponse>(
-        session,
-        `${ADMIN_CALLER_KEYS_PATH}/${variables.keyId}/rename`,
-        { method: "POST", body: { name: variables.name } }
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}/rename`,
+        { method: "POST", body: { name: v.name } }
       ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY }),
-    onError: (error: AdminApiError) => {
-      if (error.status === 401) onRefused?.(error);
-    },
-  });
+    onRefused
+  );
 }
 
 export function useDeleteCallerKey(
   session: AdminSession,
   onRefused?: (failure: AdminApiError) => void
 ) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: [...ADMIN_MUTATION_KEY, "delete-caller-key"],
-    mutationFn: (variables: { keyId: number }) =>
+  return useCallerKeyMutation(
+    session,
+    "delete-caller-key",
+    (s, v: { keyId: number }) =>
       mutateCallerKey<{ deleted: boolean; id: number; warning?: string }>(
-        session,
-        `${ADMIN_CALLER_KEYS_PATH}/${variables.keyId}`,
+        s,
+        `${ADMIN_CALLER_KEYS_PATH}/${v.keyId}`,
         { method: "DELETE" }
       ),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY }),
-    onError: (error: AdminApiError) => {
-      if (error.status === 401) onRefused?.(error);
-    },
-  });
+    onRefused
+  );
 }
 
 export interface AddKeyVariables {
