@@ -132,7 +132,12 @@ All commands ran in the pass-4 worktree at `6eaa18b`, the pre-squash
 commit of the same content.
 
 - `cd workers && npx tsc --noEmit` — clean. Typecheck gate; counts
-  nothing.
+  nothing. This is the gate that catches a wrongly un-exported symbol in
+  the workers package, where 9 of the 18 removals live (`buildMcpServer`,
+  `AuthResult`, `CreatedCallerKey`, `CreateCallerKeyInput`,
+  `CallerKeyMutationResult`, `SizeTier`, `AspectRatio`,
+  `OpenAITransportOptions`, `PoolLoaderDeps`): a worker module that still
+  imported one of them would fail to resolve it here.
 - `cd workers && npx tsc` — declaration emit succeeded (exit 0). This
   validates that declaration generation still works; it is not the gate
   that catches an over-eager un-export, because TypeScript emits a private
@@ -141,13 +146,22 @@ commit of the same content.
   scope is every `*.test.ts` under `workers/src` that vitest's default
   include picks up; the count moves when a test file is added, deleted or
   renamed, or when a `test.each` table grows.
-- `cd client && npx tsc --noEmit` — clean. Typecheck gate; counts nothing.
+- `cd client && npx tsc --noEmit` — clean. Typecheck gate; counts
+  nothing. This is the gate for the 4 client removals (`Theme`,
+  `SliderBounds`, `GenerationInput`, `ConfirmDialogProps`).
 - `cd client && npx vitest run` — 14 files / 169 tests pass, same
   discovery rule under `client/src`.
 - `cd e2e && ../workers/node_modules/.bin/tsc --noEmit` — clean. `e2e/`
   has no TypeScript dependency of its own, so the check invokes the
   workers' installed compiler explicitly against the e2e project. This is
-  the gate that catches a wrongly un-exported symbol.
+  the gate for the 3 e2e removals (`TestTarget`, `TierName`, `TierSpec`):
+  it catches a removed e2e export that still has a live caller in the
+  e2e specs. It does not cover the worker-module removals — the workers
+  check above does.
+- `npm run models:check` — up to date, 13 models. `scripts/generate-models.mjs`
+  is plain JavaScript with no typecheck of its own, so this is the gate
+  for its 2 removals (`renderRegistryLiteral`, `renderModelsFile`): the
+  script calls them, so a broken call would fail the check.
 - `cd e2e && npx playwright test` — 72 failed / 2 skipped, identical to the
   same run on unmodified `origin/main`. The suite count changes with the
   spec files under `e2e/tests`; the 72/2 split is the no-target baseline,
@@ -163,7 +177,6 @@ https://example.invalid/`).
     records as `skipped` rather than `failed`.
     The 2 skipped tests are the `skipped` half of the 72/2 split; the
     72 failures are the 72 rows above counted without the two.
-- `npm run models:check` — up to date, 13 models.
 - `node scripts/check-agent-doc-paths.mjs` — 19 pointers, all resolving.
 - Prettier — clean on every file touched.
 
