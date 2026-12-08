@@ -384,7 +384,9 @@ describe("the workbench's DOM contract", () => {
     );
     Object.defineProperty(HTMLElement.prototype, "offsetParent", {
       configurable: true,
-      get: () => document.body,
+      get(this: HTMLElement) {
+        return this.classList.contains("max-md:hidden") ? null : document.body;
+      },
     });
     Object.defineProperty(window, "innerWidth", {
       value: 390,
@@ -421,7 +423,15 @@ describe("the workbench's DOM contract", () => {
         drawer.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
         )
+      ).filter(
+        (element) =>
+          element.offsetParent !== null || element === document.activeElement
       );
+      expect(
+        focusables.some((element) =>
+          element.classList.contains("max-md:hidden")
+        )
+      ).toBe(false);
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       last.focus();
@@ -478,7 +488,9 @@ describe("the workbench's DOM contract", () => {
     });
     Object.defineProperty(HTMLElement.prototype, "offsetParent", {
       configurable: true,
-      get: () => document.body,
+      get(this: HTMLElement) {
+        return this.classList.contains("max-md:hidden") ? null : document.body;
+      },
     });
     Object.defineProperty(window, "innerWidth", {
       value: 390,
@@ -503,6 +515,9 @@ describe("the workbench's DOM contract", () => {
         nav.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
         )
+      ).filter(
+        (element) =>
+          element.offsetParent !== null || element === document.activeElement
       );
       const first = focusables[0];
       focusables[focusables.length - 1].focus();

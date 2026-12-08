@@ -10,7 +10,9 @@ import { useEffect, useRef, type RefObject } from "react";
  * and Escape reaches whatever else is listening. This hook gives the open
  * drawer dialog semantics for as long as it is open — focus moves into
  * it, Tab wraps inside it, Escape closes it, and closing hands focus back
- * to the control that opened it.
+ * to the control that opened it when focus is still in the drawer (or has
+ * fallen back to body). If the shell has already moved focus to page
+ * content, the hook leaves that intentional destination alone.
  *
  * It is deliberately not a general focus trap: it knows about one drawer,
  * one scrim and one return target, which is the whole of what this shell
@@ -95,8 +97,10 @@ export function useModalDrawer({
     return () => media.removeEventListener("change", onBreakpointChange);
   }, [open, onClose, restoreFocusRef]);
 
-  // Hand focus back to whatever opened the drawer. This runs on the
-  // closing render, after the drawer has left the accessibility tree.
+  // Return focus only while focus is still in the drawer or has fallen
+  // back to body. If the shell already moved focus elsewhere (for example,
+  // to a content heading after a route change), preserve that destination.
+  // This avoids stealing focus from content the operator has just opened.
   const wasOpen = useRef(open);
   useEffect(() => {
     const drawer = drawerRef.current;
