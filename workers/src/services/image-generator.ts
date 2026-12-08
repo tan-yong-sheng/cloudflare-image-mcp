@@ -234,9 +234,18 @@ export class ImageGeneratorService {
         listRegistryModels(Object.fromEntries(this.models)),
         this.pools
       );
+      // When the pool exists but every credential is parked on a failure
+      // cooldown, say when to retry instead of a bare "no servable
+      // credential" — the same hint the transport gives (Cubic #163).
+      const pool = this.pools.forTransport(model.inferenceProvider);
+      const retryIn = pool?.timeUntilServable(Date.now()) ?? null;
+      const hint =
+        retryIn !== null && retryIn > 0
+          ? `; all credentials cooling down, retry in ${retryIn}ms`
+          : "";
       return {
         success: false,
-        error: `Model ${modelId} has no servable credential`,
+        error: `Model ${modelId} has no servable credential${hint}`,
         errorCode: "provider_unavailable",
         servableModels: servableModels.map((m) => m.id),
       };

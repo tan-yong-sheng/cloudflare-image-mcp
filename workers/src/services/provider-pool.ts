@@ -67,10 +67,7 @@ export class ProviderPool {
    * down keys, proportionally to weight. Null when nothing is servable.
    */
   pick(now: number = Date.now()): PoolPick | null {
-    const live = this.keys.filter(
-      (k) =>
-        k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
-    );
+    const live = this.keys.filter((k) => this.isServableNow(k, now));
     const total = live.reduce((sum, k) => sum + k.weight, 0);
     if (total <= 0) return null;
     let roll = this.random() * total;
@@ -105,9 +102,17 @@ export class ProviderPool {
    * `pick` uses, without consuming a pick.
    */
   hasServableKey(now: number = Date.now()): boolean {
-    return this.keys.some(
-      (k) =>
-        k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
+    return this.keys.some((k) => this.isServableNow(k, now));
+  }
+
+  /**
+   * The one servability rule `pick`, `hasServableKey` and `timeUntilServable`
+   * share: enabled, positive weight, and not parked in a failure cooldown at
+   * `now`.
+   */
+  private isServableNow(k: PoolKey, now: number): boolean {
+    return (
+      k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
     );
   }
 
@@ -120,7 +125,7 @@ export class ProviderPool {
   timeUntilServable(now: number = Date.now()): number | null {
     const enabled = this.keys.filter((k) => k.enabled && k.weight > 0);
     // If any key is already servable, the wait is zero.
-    if (enabled.some((k) => (this.cooledUntil.get(k.label) ?? 0) <= now)) {
+    if (enabled.some((k) => this.isServableNow(k, now))) {
       return 0;
     }
     const soonest = enabled

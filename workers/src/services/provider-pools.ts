@@ -80,7 +80,10 @@ export class ProviderPools {
   readiness(): Record<string, boolean> {
     const out: Record<string, boolean> = {};
     for (const e of this.entries) {
-      out[e.providerId] = e.pool.entries().length > 0;
+      // Cooldown-aware, the same predicate isModelServable applies: a key
+      // parked on a failure cooldown cannot serve right now, so health must
+      // not report it as servable while requests are rejected (Cubic #163).
+      out[e.providerId] = e.pool.hasServableKey();
     }
     return out;
   }
@@ -90,7 +93,7 @@ export class ProviderPools {
    * reads this until the UI goes per-provider (ADR-001).
    */
   hasAnyServable(): boolean {
-    return this.entries.some((e) => e.pool.entries().length > 0);
+    return this.entries.some((e) => e.pool.hasServableKey());
   }
 
   /**

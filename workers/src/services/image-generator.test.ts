@@ -347,6 +347,26 @@ describe("runOnce text-to-image", () => {
     expect(result.servableModels).not.toContain(IMG2IMG_MODEL);
   });
 
+  test("a model whose only credential is cooling down reports a retry hint", async () => {
+    // fakePools wires TEXT_MODEL's transport (cloudflare-rest) to one key;
+    // park it so the runOnce gate, not the transport, rejects the request.
+    const pools = fakePools();
+    const pool = pools.forTransport("cloudflare-rest");
+    expect(pool).toBeDefined();
+    pool!.reportFailure("test-key-1", Date.now(), 60_000);
+
+    const { generator, transport, store } = setupWithPools(pools);
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.error).toContain("cooling down");
+    expect(result.error).toMatch(/retry in \d+ms/);
+    // The gate rejects before any transport call or upload.
+    expect(transport.calls).toHaveLength(0);
+    expect(store.uploads).toHaveLength(0);
+  });
+
   test("storage failure is internal_error, not an upstream failure", async () => {
     const { generator, store } = setup();
     store.uploadImage = async () => {

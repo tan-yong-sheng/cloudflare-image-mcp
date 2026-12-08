@@ -240,9 +240,16 @@ describe("model availability rule", () => {
     expect(isModelServable(model, pools)).toBe(false);
     expect(listServableModels([model], pools)).toEqual([]);
 
+    // Health reads the same cooldown-aware predicate, so it cannot report
+    // the provider servable while every request is rejected (Cubic #163).
+    expect(pools.readiness()).toEqual({ cloudflare: false });
+    expect(pools.hasAnyServable()).toBe(false);
+
     // Once the cooldown expires it is servable again.
     pool.reportFailure("k1", Date.now() - 120_000, 60_000);
     expect(isModelServable(model, pools)).toBe(true);
+    expect(pools.readiness()).toEqual({ cloudflare: true });
+    expect(pools.hasAnyServable()).toBe(true);
   });
 
   test("lists the servable subset in input order", () => {
