@@ -128,7 +128,7 @@ async function getSnapshot(env: Env, deps?: PoolCacheDeps): Promise<Snapshot> {
     console.warn("config snapshot cache: reload failed, serving stale");
     return previous;
   }
-  if (previous.pools.hasAnyServable() && reloaded.pools.openedNoRow()) {
+  if (previous.pools.hasAnyConfigured() && reloaded.pools.openedNoRow()) {
     // Same rule as a failed reload, for a failure that resolves instead of
     // rejecting: a wrong PROVIDER_DATA_KEY parks every row, so replacing the
     // snapshot would swap working credentials for a pool that can serve

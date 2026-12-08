@@ -7,7 +7,11 @@
 // so the UI warning can never disagree with what generation picks.
 
 import { describe, expect, test } from "vitest";
-import { ProviderPools } from "./provider-pools.js";
+import {
+  ProviderPools,
+  isModelServable,
+  listServableModels,
+} from "./provider-pools.js";
 import { ProviderPool } from "./provider-pool.js";
 
 function poolFor(...labels: string[]): ProviderPool {
@@ -95,6 +99,42 @@ describe("provider pools", () => {
     expect(pools.readiness()).toEqual({ "cf-a": true, "cf-b": true });
   });
 
+  test("readiness reads the cooldown from the pool dispatch uses", () => {
+    // Two providers share a transport, so dispatch picks from the merged
+    // pool and parks the failed key there. The per-provider pool never
+    // sees that cooldown, so readiness asked of it would report both
+    // providers ready while every request is rejected.
+    const pools = new ProviderPools([
+      { providerId: "cf-a", transport: "cloudflare-rest", pool: poolFor("k1") },
+      { providerId: "cf-b", transport: "cloudflare-rest", pool: poolFor("k2") },
+    ]);
+
+    const merged = pools.forTransport("cloudflare-rest")!;
+    merged.reportFailure("k1", Date.now(), 60_000);
+
+    // cf-a's only key is parked: it cannot serve right now.
+    expect(pools.readiness()).toEqual({ "cf-a": false, "cf-b": true });
+    expect(pools.hasAnyServable()).toBe(true);
+
+    merged.reportFailure("k2", Date.now(), 60_000);
+    expect(pools.readiness()).toEqual({ "cf-a": false, "cf-b": false });
+    expect(pools.hasAnyServable()).toBe(false);
+  });
+
+  test("hasAnyConfigured ignores cooldowns: the cache guard asks about credentials", () => {
+    // The snapshot cache uses this to decide whether the cached snapshot
+    // still holds credentials. A pool whose every key is cooling down
+    // still holds them, so the wrong-data-key guard must not be skipped.
+    const pool = poolFor("k1");
+    const pools = new ProviderPools([
+      { providerId: "cloudflare", transport: "cloudflare-rest", pool },
+    ]);
+
+    pool.reportFailure("k1", Date.now(), 60_000);
+    expect(pools.hasAnyServable()).toBe(false);
+    expect(pools.hasAnyConfigured()).toBe(true);
+  });
+
   test("a transport naming only parked providers is not routable", () => {
     const parked = new ProviderPool(
       [
@@ -171,5 +211,134 @@ describe("provider pools", () => {
 
     // No rows at all is an empty store, not a broken key.
     expect(new ProviderPools([]).openedNoRow()).toBe(false);
+  });
+});
+
+describe("model availability rule", () => {
+  // The same forTransport predicate the request path uses, projected onto
+  // models. Later discovery and 503 surfaces call these helpers so they
+  // cannot disagree with /api/internal/models about what is servable.
+  const models = [
+    {
+      id: "flux",
+      provider: "black-forest-labs",
+      inferenceProvider: "cloudflare-rest",
+    },
+    {
+      id: "agnes",
+      provider: "agnes",
+      inferenceProvider: "openai-compat",
+    },
+  ];
+
+  test("resolves availability by transport, not by the model's author", () => {
+    const pools = new ProviderPools([
+      {
+        providerId: "cloudflare",
+        transport: "cloudflare-rest",
+        pool: poolFor("k1"),
+      },
+    ]);
+
+    expect(isModelServable(models[0], pools)).toBe(true);
+    expect(isModelServable(models[1], pools)).toBe(false);
+    // Author name must not matter: joining on provider would wrongly treat
+    // the Agnes-authored model as unservable when openai-compat is ready,
+    // and would also false-positive if an author string matched a pool id.
+    const authorLooksLikePool = {
+      id: "also-cf",
+      provider: "cloudflare",
+      inferenceProvider: "openai-compat",
+    };
+    expect(isModelServable(authorLooksLikePool, pools)).toBe(false);
+  });
+
+  test("a model whose only credential is cooling down is not servable", () => {
+    const pool = poolFor("k1");
+    const pools = new ProviderPools([
+      {
+        providerId: "cloudflare",
+        transport: "cloudflare-rest",
+        pool,
+      },
+    ]);
+    const model = {
+      id: "flux",
+      provider: "black-forest-labs",
+      inferenceProvider: "cloudflare-rest",
+    };
+
+    expect(isModelServable(model, pools)).toBe(true);
+
+    // A failure parks the only credential: nothing can be picked, so the
+    // model must not be advertised as servable.
+    pool.reportFailure("k1", Date.now(), 60_000);
+    expect(isModelServable(model, pools)).toBe(false);
+    expect(listServableModels([model], pools)).toEqual([]);
+
+    // Health reads the same cooldown-aware predicate, so it cannot report
+    // the provider servable while every request is rejected (Cubic #163).
+    expect(pools.readiness()).toEqual({ cloudflare: false });
+    expect(pools.hasAnyServable()).toBe(false);
+
+    // Once the cooldown expires it is servable again.
+    pool.reportFailure("k1", Date.now() - 120_000, 60_000);
+    expect(isModelServable(model, pools)).toBe(true);
+    expect(pools.readiness()).toEqual({ cloudflare: true });
+    expect(pools.hasAnyServable()).toBe(true);
+  });
+
+  test("lists the servable subset in input order", () => {
+    const pools = new ProviderPools([
+      {
+        providerId: "cloudflare",
+        transport: "cloudflare-rest",
+        pool: poolFor("k1"),
+      },
+      {
+        providerId: "agnes",
+        transport: "openai-compat",
+        pool: poolFor("k2"),
+      },
+    ]);
+
+    // Three servable models whose input order differs from BOTH the
+    // alphabetical order and the pool order, so a pool-order or sorted
+    // implementation fails here instead of passing by accident.
+    const ordered = [
+      {
+        id: "z-agnes",
+        provider: "agnes",
+        inferenceProvider: "openai-compat",
+      },
+      {
+        id: "no-pool",
+        provider: "x",
+        inferenceProvider: "other",
+      },
+      {
+        id: "m-cloudflare",
+        provider: "cf",
+        inferenceProvider: "cloudflare-rest",
+      },
+      {
+        id: "a-agnes",
+        provider: "agnes",
+        inferenceProvider: "openai-compat",
+      },
+    ];
+
+    expect(listServableModels(ordered, pools).map((m) => m.id)).toEqual([
+      "z-agnes",
+      "m-cloudflare",
+      "a-agnes",
+    ]);
+    expect(listServableModels(models, pools).map((m) => m.id)).toEqual([
+      "flux",
+      "agnes",
+    ]);
+    expect(
+      listServableModels(models, new ProviderPools([])).map((m) => m.id)
+    ).toEqual([]);
   });
 });

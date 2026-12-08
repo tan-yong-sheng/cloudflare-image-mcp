@@ -5,6 +5,19 @@
 
 import type { Env, ImageMetadata } from "../types.js";
 
+/**
+ * A storage fault: the bucket rejected or failed the write. Distinct from a
+ * provider fault, so the generator can tell "our side broke" (500
+ * internal_error) from "the provider returned bad data" (502).
+ */
+export class StorageError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message);
+    this.name = "StorageError";
+    if (options?.cause !== undefined) this.cause = options.cause;
+  }
+}
+
 export class R2StorageService {
   private bucket: R2Bucket;
   private expiryHours: number;
@@ -35,7 +48,9 @@ export class R2StorageService {
       expiresAt,
     };
 
-    // Convert base64 to ArrayBuffer if needed
+    // Convert base64 to ArrayBuffer if needed. A malformed payload (not
+    // valid base64) is the provider's fault and must NOT be labeled a
+    // storage error: it propagates as-is so the caller sees a 502.
     let body: ArrayBuffer;
     if (typeof imageData === "string") {
       // Check if it's a data URI
@@ -53,19 +68,24 @@ export class R2StorageService {
     const datePrefix = this.getDatePrefix(timestamp);
     const key = `images/${datePrefix}/${id}.png`;
 
-    // Upload to R2
-    await this.bucket.put(key, body, {
-      httpMetadata: {
-        contentType: "image/png",
-        cacheControl: `public, max-age=${this.expiryHours * 3600}`,
-      },
-      customMetadata: {
-        model: fullMetadata.model,
-        prompt: fullMetadata.prompt.substring(0, 500), // Truncate for metadata
-        createdAt: String(fullMetadata.createdAt),
-        expiresAt: String(fullMetadata.expiresAt),
-      },
-    });
+    // Upload to R2. Only the bucket write is a storage fault; anything
+    // above it (bad payload) stays a provider fault.
+    try {
+      await this.bucket.put(key, body, {
+        httpMetadata: {
+          contentType: "image/png",
+          cacheControl: `public, max-age=${this.expiryHours * 3600}`,
+        },
+        customMetadata: {
+          model: fullMetadata.model,
+          prompt: fullMetadata.prompt.substring(0, 500), // Truncate for metadata
+          createdAt: String(fullMetadata.createdAt),
+          expiresAt: String(fullMetadata.expiresAt),
+        },
+      });
+    } catch (error) {
+      throw new StorageError("image upload failed", { cause: error });
+    }
 
     // Generate URL - use worker proxy URL
     const url = `/${key}`;

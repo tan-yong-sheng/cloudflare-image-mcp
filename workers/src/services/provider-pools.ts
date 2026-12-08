@@ -80,16 +80,45 @@ export class ProviderPools {
   readiness(): Record<string, boolean> {
     const out: Record<string, boolean> = {};
     for (const e of this.entries) {
-      out[e.providerId] = e.pool.entries().length > 0;
+      // Cooldown-aware, the same predicate isModelServable applies: a key
+      // parked on a failure cooldown cannot serve right now, so health must
+      // not report it as servable while requests are rejected (Cubic #163).
+      //
+      // Asked of the pool dispatch uses. When several providers share a
+      // transport, dispatch records failures on the merged pool, so the
+      // per-provider pool never sees the cooldown: asking it directly would
+      // report a provider ready while every request for it is rejected.
+      const routing = this.forTransport(e.transport) ?? e.pool;
+      out[e.providerId] = e.pool
+        .labels()
+        .some((label) => routing.isLabelServable(label));
     }
     return out;
   }
 
   /**
-   * Any provider servable at all — the frontend's single global warning
-   * reads this until the UI goes per-provider (ADR-001).
+   * Any provider servable right now — the frontend's single global warning
+   * reads this until the UI goes per-provider (ADR-001). Cooldown-aware,
+   * and read from the routing pools, like `readiness`.
    */
   hasAnyServable(): boolean {
+    return Object.values(this.readiness()).some(Boolean);
+  }
+
+  /**
+   * Any provider holding an enabled, positively weighted credential,
+   * cooldown aside.
+   *
+   * This is the snapshot-cache's guard, not a health signal: it asks
+   * "does the current snapshot still hold credentials?", so a pool whose
+   * every key is cooling down must still count as holding them. Using the
+   * cooldown-aware predicate here would skip the wrong-data-key guard
+   * exactly when a reload is most dangerous.
+   *
+   * Disabled and zero-weight rows do not count: they are not credentials
+   * the Worker could dispatch to.
+   */
+  hasAnyConfigured(): boolean {
     return this.entries.some((e) => e.pool.entries().length > 0);
   }
 
@@ -111,4 +140,37 @@ export class ProviderPools {
     );
     return unopenable === rows;
   }
+}
+
+/** Minimum model facts the availability rule needs. */
+export interface ModelTransportRef {
+  /** Transport key (`models.json` inferenceProvider). */
+  inferenceProvider: string;
+}
+
+/**
+ * True when the request path can serve this model right now: its transport
+ * resolves a pool that can hand out a credential. Resolved by transport,
+ * not by the model's author - the same predicate routing uses via
+ * `forTransport`. A pool whose every credential sits in a failure
+ * cooldown is not servable: nothing can be picked right now, so the
+ * model must not be advertised.
+ */
+export function isModelServable(
+  model: ModelTransportRef,
+  pools: ProviderPools
+): boolean {
+  const pool = pools.forTransport(model.inferenceProvider);
+  return pool !== undefined && pool.hasServableKey();
+}
+
+/**
+ * The models a discovery or 503 surface may offer, in the caller's order.
+ * Membership is `isModelServable`; shape is otherwise unchanged.
+ */
+export function listServableModels<T extends ModelTransportRef>(
+  models: readonly T[],
+  pools: ProviderPools
+): T[] {
+  return models.filter((model) => isModelServable(model, pools));
 }
