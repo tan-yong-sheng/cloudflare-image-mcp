@@ -80,9 +80,16 @@ export function useModalDrawer({
   // closing render, after the drawer has left the accessibility tree.
   const wasOpen = useRef(open);
   useEffect(() => {
-    if (wasOpen.current && !open) {
+    const drawer = drawerRef.current;
+    if (
+      wasOpen.current &&
+      !open &&
+      drawer &&
+      (drawer.contains(document.activeElement) ||
+        document.activeElement === document.body)
+    ) {
       returnFocusRef.current?.focus();
     }
     wasOpen.current = open;
-  }, [open, returnFocusRef]);
+  }, [open, drawerRef, returnFocusRef]);
 }

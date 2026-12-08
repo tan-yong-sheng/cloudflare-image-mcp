@@ -378,6 +378,14 @@ describe("the workbench's DOM contract", () => {
     // surface: closed, it must not be reachable by Tab; open, focus must
     // move into it instead of staying on the button behind the scrim.
     const originalWidth = window.innerWidth;
+    const offsetParentDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetParent"
+    );
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+      configurable: true,
+      get: () => document.body,
+    });
     Object.defineProperty(window, "innerWidth", {
       value: 390,
       writable: true,
@@ -406,9 +414,33 @@ describe("the workbench's DOM contract", () => {
       // The drawer is a modal surface while it is open.
       expect(nav?.getAttribute("role")).toBe("dialog");
       expect(nav?.getAttribute("aria-modal")).toBe("true");
-      // Focus moved inside the drawer, not back on the header.
       expect(nav?.contains(document.activeElement)).toBe(true);
+
+      const drawer = nav as HTMLElement;
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      last.focus();
+      await user.tab();
+      expect(document.activeElement).toBe(first);
+      first.focus();
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(last);
     } finally {
+      if (offsetParentDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetParent",
+          offsetParentDescriptor
+        );
+      } else {
+        delete (HTMLElement.prototype as { offsetParent?: Element | null })
+          .offsetParent;
+      }
       Object.defineProperty(window, "innerWidth", {
         value: originalWidth,
         writable: true,
@@ -450,6 +482,11 @@ describe("the workbench's DOM contract", () => {
       );
       // Still in the admin area: the hash was not cleared.
       expect(window.location.hash).toBe("#admin");
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: /Open menu/i })
+        )
+      );
     } finally {
       Object.defineProperty(window, "innerWidth", {
         value: originalWidth,
