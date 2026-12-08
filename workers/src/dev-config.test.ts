@@ -192,9 +192,9 @@ describe("local dev templates", () => {
   });
 
   test("the secrets template documents no env fallback for credentials", () => {
-    // ADR-001: inference credentials are database-only. These names still
-    // exist on Env as deprecated fields, so the subset check above would not
-    // catch them coming back — this pins the removal.
+    // ADR-001: inference credentials are database-only and the legacy
+    // environment variable fallbacks are gone from Env. This pins that
+    // .dev.vars.example never reintroduces them as documented switches.
     const documented = devVars(read("workers/.dev.vars.example")).map(
       (entry) => entry.key
     );

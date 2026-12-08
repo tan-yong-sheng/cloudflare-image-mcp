@@ -5,7 +5,7 @@
 // the REAL production queries (productionDeps in pool-cache.ts) against the
 // actual 0001 migration applied by the local-D1 harness (node:sqlite, FK
 // pragma on, matching D1), through a thin D1-shaped adapter. Tokens round-
-// trip the whole vertical: sealed -> rotateKey ledger insert -> loadPool
+// trip the whole vertical: sealed -> rotation insert -> loadPool
 // JOIN -> openEnvelope, with revoked versions excluded. Also pins the
 // seconds-vs-ms conversion rule: every timestamp the ledger/schema writes
 // is unixepoch() SECONDS, while pool cooldown clocks are milliseconds — a
@@ -14,7 +14,6 @@
 import { describe, expect, test } from "vitest";
 import { freshDb } from "../test-utils/migration-fixtures.js";
 import { productionDeps } from "./pool-cache.js";
-import { rotateKey } from "./ledger.js";
 import { sealToken } from "./provider-crypto.js";
 import type { Env } from "../types.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -22,6 +21,42 @@ import type { DatabaseSync } from "node:sqlite";
 const DATA_KEY = "s5-harness-data-key";
 const TOKEN_V1 = "token-secret-v1";
 const TOKEN_V2 = "token-secret-v2";
+
+/**
+ * Seed one rotation step the way the production ledger does: revoke the
+ * active version, then insert the next, oldest-first (the single-active
+ * partial-unique index forces that order). Mirrors appendRotateWrites in
+ * admin-store.ts; kept local so this harness tests the schema, not a
+ * second copy of the writer.
+ */
+function insertRotation(
+  db: DatabaseSync,
+  keyId: number,
+  envelope: string,
+  actor: string
+): void {
+  const current = db
+    .prepare(
+      "SELECT MAX(version) AS v FROM credential_versions WHERE provider_key_id = ?"
+    )
+    .get(keyId) as { v: number | null };
+  db.exec("BEGIN");
+  try {
+    if (current.v !== null) {
+      db.prepare(
+        "UPDATE credential_versions SET revoked_at = unixepoch() " +
+          "WHERE provider_key_id = ? AND revoked_at IS NULL"
+      ).run(keyId);
+    }
+    db.prepare(
+      "INSERT INTO credential_versions (provider_key_id, version, envelope, created_by) VALUES (?, ?, ?, ?)"
+    ).run(keyId, (current.v ?? 0) + 1, envelope, actor);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 
 /** D1Database-shaped view over the harness DB (no-param queries only). */
 function asD1(db: DatabaseSync): Env["PROVIDER_DB"] {
@@ -56,7 +91,7 @@ function seedKeyWithRotation(
     }
   ).id;
   for (const envelope of envelopes) {
-    rotateKey(db, { keyId: kid, envelope, actor: "s5-test" });
+    insertRotation(db, kid, envelope, "s5-test");
   }
   return kid;
 }

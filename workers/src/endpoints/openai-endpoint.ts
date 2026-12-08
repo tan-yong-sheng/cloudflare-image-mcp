@@ -140,23 +140,7 @@ export class OpenAIEndpoint {
               : String(error);
         const code = error instanceof CollectionError ? error.code : null;
         const param = error instanceof CollectionError ? error.param : null;
-        return new Response(
-          JSON.stringify({
-            error: {
-              message,
-              type: "invalid_request_error",
-              code,
-              ...(param ? { param } : {}),
-            },
-          }),
-          {
-            status: 400,
-            headers: {
-              ...this.corsHeaders,
-              "Content-Type": "application/json",
-            },
-          }
-        );
+        return this.badRequest(message, param ?? undefined, code);
       }
       return this.errorResponse(error);
     }
@@ -183,20 +167,7 @@ export class OpenAIEndpoint {
 
     // Validate required fields
     if (!prompt) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            message: "prompt is required",
-            type: "invalid_request_error",
-            param: "prompt",
-            code: null,
-          },
-        }),
-        {
-          status: 400,
-          headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+      return this.badRequest("prompt is required", "prompt");
     }
 
     // Generate images
@@ -205,22 +176,7 @@ export class OpenAIEndpoint {
       Math.min(n, 8) // Cap at 8 images
     );
 
-    if (!result.success) {
-      return this.failureResponse(result, {
-        returnBase64,
-        origin: new URL(request.url).origin,
-      });
-    }
-
-    // Build response based on response_format
-    const response: OpenAIImageResponse = buildImageResponse(result.images, {
-      returnBase64,
-      origin: new URL(request.url).origin,
-    });
-
-    return new Response(JSON.stringify(response), {
-      headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-    });
+    return this.imageResultResponse(result, request, returnBase64);
   }
 
   /**
@@ -240,19 +196,7 @@ export class OpenAIEndpoint {
     } = await collectInputImages(request, EDITS_CONFIG);
 
     if (imageDataArr.length === 0 || !prompt) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            message: "image and prompt are required",
-            type: "invalid_request_error",
-            code: null,
-          },
-        }),
-        {
-          status: 400,
-          headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+      return this.badRequest("image and prompt are required");
     }
 
     const count = Math.min(n, 8);
@@ -284,22 +228,7 @@ export class OpenAIEndpoint {
           count
         );
 
-    if (!result.success) {
-      return this.failureResponse(result, {
-        returnBase64,
-        origin: new URL(request.url).origin,
-      });
-    }
-
-    // Build OpenAI-compatible response (same pattern as handleGenerations)
-    const response: OpenAIImageResponse = buildImageResponse(result.images, {
-      returnBase64,
-      origin: new URL(request.url).origin,
-    });
-
-    return new Response(JSON.stringify(response), {
-      headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-    });
+    return this.imageResultResponse(result, request, returnBase64);
   }
 
   /**
@@ -312,19 +241,7 @@ export class OpenAIEndpoint {
       await collectInputImages(request, VARIATIONS_CONFIG);
 
     if (imageDataArr.length === 0) {
-      return new Response(
-        JSON.stringify({
-          error: {
-            message: "image is required",
-            type: "invalid_request_error",
-            code: null,
-          },
-        }),
-        {
-          status: 400,
-          headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+      return this.badRequest("image is required");
     }
 
     const count = Math.min(n, 8);
@@ -342,22 +259,7 @@ export class OpenAIEndpoint {
       count
     );
 
-    if (!result.success) {
-      return this.failureResponse(result, {
-        returnBase64,
-        origin: new URL(request.url).origin,
-      });
-    }
-
-    // Build OpenAI-compatible response
-    const response: OpenAIImageResponse = buildImageResponse(result.images, {
-      returnBase64,
-      origin: new URL(request.url).origin,
-    });
-
-    return new Response(JSON.stringify(response), {
-      headers: { ...this.corsHeaders, "Content-Type": "application/json" },
-    });
+    return this.imageResultResponse(result, request, returnBase64);
   }
 
   /**
@@ -403,6 +305,57 @@ export class OpenAIEndpoint {
         description: help,
       }),
       {
+        headers: { ...this.corsHeaders, "Content-Type": "application/json" },
+      }
+    );
+  }
+
+  /**
+   * The shared tail of the three image routes: a failed batch maps through
+   * failureResponse, a successful one through buildImageResponse. Kept in
+   * one place so the envelope cannot drift between routes.
+   */
+  private imageResultResponse(
+    result: BatchResult,
+    request: Request,
+    returnBase64: boolean
+  ): Response {
+    if (!result.success) {
+      return this.failureResponse(result, {
+        returnBase64,
+        origin: new URL(request.url).origin,
+      });
+    }
+    const response: OpenAIImageResponse = buildImageResponse(result.images, {
+      returnBase64,
+      origin: new URL(request.url).origin,
+    });
+    return new Response(JSON.stringify(response), {
+      headers: { ...this.corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  /**
+   * OpenAI-envelope 400 for missing caller input. `code` carries a typed
+   * error code when the failure has one (e.g. model_required, #158);
+   * plain validation failures answer code: null.
+   */
+  private badRequest(
+    message: string,
+    param?: string,
+    code: string | null = null
+  ): Response {
+    return new Response(
+      JSON.stringify({
+        error: {
+          message,
+          type: "invalid_request_error",
+          ...(param ? { param } : {}),
+          code,
+        },
+      }),
+      {
+        status: 400,
         headers: { ...this.corsHeaders, "Content-Type": "application/json" },
       }
     );
