@@ -7,8 +7,14 @@ duplicated boilerplate without changing behavior.
 
 ## Scope
 
-Base `294d637` (`origin/main`) -> head `06ba99c`. Six files, +157 / -331
-(net -174 lines, -176 of them deletions of dead code).
+Base `294d637` (`origin/main`) -> `8fb320d`, the single squash commit
+that #172 added to main. Six files, +157 / -331 (net -174 lines, -176 of
+them deletions of dead code).
+
+The work happened on `refactor/simplify-dead-code-and-dedup` as `06ba99c`
+on top of `fe9cdb5`; neither pre-squash commit is in main's history, so
+every reference below uses `8fb320d` and names the pre-squash commit only
+where the review pass happened there.
 
 - `workers/src/services/ledger.ts` + `ledger.test.ts` — deleted.
 - `workers/src/endpoints/openai-endpoint.ts` — `imageResultResponse()`,
@@ -24,7 +30,7 @@ caller-input envelope in the `handle()` catch block was still built inline
 while the same envelope existed as the new `badRequest()` helper.
 
 Triage: **real, in scope**. Fix: route the catch-block 400 through
-`badRequest(message)`. Commit `06ba99c`.
+`badRequest(message)`. The fix is in `8fb320d` (pre-squash `06ba99c`).
 
 ## Pass 2 — independent audits (agent)
 
@@ -45,30 +51,44 @@ Two independent audits of the same range, both after the bot fix:
   pepper stays closure-only (never stored, logged or returned), the
   `PROVIDER_DATA_KEY` absence still fails closed with 500, the admin
   management-key gate and the `hasConfiguredEnvKeys` fail-closed branch are
-  untouched, the error envelopes carry no internals, and the deleted
-  `ledger.ts` had no remaining production caller.
+  untouched, the caller-input envelopes built by `badRequest()` carry no
+  internals, and the deleted `ledger.ts` had no remaining production
+  caller. One documented exception, outside this pass's diff: a provider
+  non-2xx surfaces the credential tag and the scrubbed upstream body
+  through `failureResponse()`, which is pre-existing behavior.
 
-`ocr` on the pinned range (`294d637..06ba99c`) also completed with 0
+`ocr` on the pinned range (`294d637..8fb320d`) also completed with 0
 findings across 3 selected items.
 
 ## Verification
 
+All four commands run in the pass-2 worktree at `8fb320d`.
+
 - `cd workers && npm run check` — clean (`models:check`, `tsc --noEmit`,
-  `tsconfig.test.json`).
-- `cd workers && npx vitest run` — 37 files / 619 tests pass.
-- `cd client && npm run check && npx vitest run` — 14 files / 169 tests pass.
-- `cd e2e && npx playwright test` — see the PR body for the run count.
+  `tsconfig.test.json`). Counts nothing: it is a typecheck gate.
+- `cd workers && npx vitest run` — 37 files / 619 tests pass. Discovery
+  scope is every `*.test.ts` under `workers/src` that vitest's default
+  include picks up; the count moves when a test file is added, deleted or
+  renamed, or when a `test.each` table grows.
+- `cd client && npm run check && npx vitest run` — 14 files / 169 tests
+  pass, same discovery rule under `client/src`.
+- `cd e2e && npx playwright test` — 72 failed / 2 skipped, identical to
+  the same run on unmodified `origin/main`. Every failure is
+  `ERR_NAME_NOT_RESOLVED at https://example.invalid/`: the suite needs
+  `TEST_BASE_URL` (or `CLOUDFLARE_ACCOUNT_ID`) plus `API_KEYS` and
+  `ADMIN_API_KEY_E2E`, and none are set locally. The suite count changes
+  with the spec files under `e2e/tests`; the 72/2 split is the no-target
+  baseline, not a pass.
 
 ## Merge risk
 
 **Low.** Two-way door, narrow blast radius: no migration, no flag, no row
 and no cache change. The only semantic change is the removal of a second,
 unused implementation of the rotation ledger; the production path
-(`admin-store.ts`) is untouched. Revert is `git revert fe9cdb5 06ba99c`.
+(`admin-store.ts`) is untouched. Revert is `git revert 8fb320d`.
 
 ## Note on CI
 
-GitHub Actions is disabled on this repository, so no workflow run exists
-for this PR; the bot checks (CodeRabbit, cubic) are the only server-side
-signals. The local gate above is the evidence for this pass. This is a
-repo-level setting, not a property of this change.
+No GitHub Actions run exists for this PR because it changes only a
+Markdown file; the bot checks (CodeRabbit, cubic) are the server-side
+signals and the local gates above are the evidence for the pass.
