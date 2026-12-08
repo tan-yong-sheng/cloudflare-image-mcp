@@ -76,11 +76,22 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   }, [clearSecretState, lock, logout]);
 
   const callerKeys = useCallerKeys(session);
-  const createKey = useCreateCallerKey(session, endRefusedSession);
-  const rotateKey = useRotateCallerKey(session, endRefusedSession);
-  const toggleKey = useToggleCallerKey(session, endRefusedSession);
-  const renameKey = useRenameCallerKey(session, endRefusedSession);
-  const deleteKey = useDeleteCallerKey(session, endRefusedSession);
+  // A refused mutation ends the session only if the session it was sent
+  // from is the one on screen. The refusal names the session the request
+  // started in, so a request the previous session left in flight cannot
+  // sign out the operator who unlocked since (review thread on #139).
+  const refuseIfCurrent = useCallback(
+    (_failure: unknown, requestSessionId: number) => {
+      if (!isCurrentSession(requestSessionId)) return;
+      endRefusedSession();
+    },
+    [endRefusedSession, isCurrentSession]
+  );
+  const createKey = useCreateCallerKey(session, refuseIfCurrent);
+  const rotateKey = useRotateCallerKey(session, refuseIfCurrent);
+  const toggleKey = useToggleCallerKey(session, refuseIfCurrent);
+  const renameKey = useRenameCallerKey(session, refuseIfCurrent);
+  const deleteKey = useDeleteCallerKey(session, refuseIfCurrent);
 
   // Two kinds of failure, two slots. A failed read and a failed mutation
   // are different claims about the page: the read is about the list, the

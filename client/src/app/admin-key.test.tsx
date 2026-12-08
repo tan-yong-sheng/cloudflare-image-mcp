@@ -22,6 +22,7 @@ function SessionProbe() {
       <span data-testid="session-valid">
         {String(adminKey !== null && isCurrentSession(sessionId))}
       </span>
+      <span data-testid="session-id">{sessionId}</span>
       <span data-testid="valid-at-lock">{String(validAtLock)}</span>
     </>
   );
@@ -44,5 +45,30 @@ describe("admin key session validity", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lock and check" }));
     expect(screen.getByTestId("valid-at-lock").textContent).toBe("false");
     expect(screen.getByTestId("session-valid").textContent).toBe("false");
+  });
+
+  it("advances the session ID when the panel is locked and unlocked", () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <AdminKeyProvider>
+          <SessionProbe />
+        </AdminKeyProvider>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    expect(screen.getByTestId("session-valid").textContent).toBe("true");
+    const firstSessionId = screen.getByTestId("session-id").textContent;
+
+    fireEvent.click(screen.getByRole("button", { name: "Lock and check" }));
+    expect(screen.getByTestId("valid-at-lock").textContent).toBe("false");
+    expect(screen.getByTestId("session-valid").textContent).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    expect(screen.getByTestId("session-valid").textContent).toBe("true");
+    expect(screen.getByTestId("session-id").textContent).not.toBe(
+      firstSessionId
+    );
   });
 });

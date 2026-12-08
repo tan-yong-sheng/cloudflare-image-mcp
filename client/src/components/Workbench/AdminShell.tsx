@@ -120,6 +120,18 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     setMobileMenuOpen(false);
   }, [route, unlocked]);
 
+  // Locking hides the panel the operator was in, so focus must not stay on
+  // an element that has just left the screen: the gate is the next thing to
+  // use, and the mobile drawer closes with the panel.
+  const wasUnlockedRef = useRef(unlocked);
+  useEffect(() => {
+    if (wasUnlockedRef.current && !unlocked) {
+      setMobileMenuOpen(false);
+      document.getElementById("adminKey")?.focus();
+    }
+    wasUnlockedRef.current = unlocked;
+  }, [unlocked]);
+
   // The drawer is a modal surface below `md`: focus moves into it, Tab
   // wraps inside it, Escape closes it. Above `md` the rail is ordinary
   // navigation, so none of this applies.

@@ -1152,4 +1152,77 @@ describe("review F2: the rotate banner admits a surviving old secret", () => {
       "the old one still works"
     );
   });
+
+  it("does not end the next session for a stale request's 401", async () => {
+    let releaseFirstCreate = () => {};
+    const firstCreateStarted = new Promise<void>((resolve) => {
+      releaseFirstCreate = resolve;
+    });
+    let createAttempts = 0;
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (method === "POST" && path === "/api/admin/caller-keys") {
+          createAttempts += 1;
+          await firstCreateStarted;
+          return jsonResponse(
+            { error: { message: "Session expired. Please sign in again." } },
+            401
+          );
+        }
+        if (path === "/api/admin/caller-keys") return jsonResponse(CALLER_KEYS);
+        if (path === "/api/admin/health") return jsonResponse(HEALTH);
+        return jsonResponse({});
+      }
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderApiKeysPage();
+    await unlock(user);
+    const firstSessionId = screen.getByTestId("api-key-session").textContent;
+
+    // Session A: a create is accepted and left in flight.
+    await user.type(screen.getByLabelText(/Name/i), "Stale create");
+    await user.click(
+      document.getElementById("callerKeyAddSubmit") as HTMLElement
+    );
+    await waitFor(() => expect(createAttempts).toBe(1));
+
+    // Session B: lock and unlock again while A's request is still open.
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByTestId("adminUnlock")).toBeInTheDocument()
+    );
+    await user.type(
+      screen.getByLabelText(/Management Key/i),
+      "next-management-key"
+    );
+    await user.click(screen.getByTestId("adminUnlock"));
+    await waitFor(() =>
+      expect(screen.getByTestId("api-key-session").textContent).not.toBe(
+        firstSessionId
+      )
+    );
+    const secondSessionId = screen.getByTestId("api-key-session").textContent;
+
+    // A's answer lands now, carrying a 401 that belongs to session A.
+    releaseFirstCreate();
+    await waitFor(() => expect(createAttempts).toBe(1));
+    await waitFor(() =>
+      expect(document.getElementById("apiKeysError")?.textContent ?? "").toBe(
+        ""
+      )
+    );
+
+    // Session B must still be the session on screen.
+    expect(screen.getByTestId("api-key-session").textContent).toBe(
+      secondSessionId
+    );
+    expect(
+      document.getElementById("adminCallerKeysPanel")?.className ?? ""
+    ).not.toContain("hidden");
+    expect(window.sessionStorage.getItem("api_key")).toBe("bearer-key");
+  });
 });

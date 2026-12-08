@@ -4,8 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { expect } from "vitest";
 import type { ReactNode } from "react";
-import { AdminKeyProvider } from "../../app/admin-key";
+import { AdminKeyProvider, useAdminKey } from "../../app/admin-key";
 import { AuthProvider } from "../../app/auth";
+import { ApiKeysPage } from "./ApiKeysPage";
 import { ThemeProvider } from "../../app/theme";
 import { AdminShell } from "./AdminShell";
 
@@ -91,20 +92,50 @@ export function stubApi(
   return calls;
 }
 
+export function SessionProbe() {
+  const { sessionId } = useAdminKey();
+  return <span data-testid="api-key-session">{sessionId}</span>;
+}
+
 export function renderApiKeysPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>
+  const utils = render(<AdminShell route="admin-api-keys" />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <ThemeProvider>
+          <AuthProvider>
+            <AdminKeyProvider>
+              <SessionProbe />
+              {children}
+            </AdminKeyProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    ),
+  });
+  return { ...utils, client };
+}
+
+export function renderApiKeysPageDirect(
+  onGateRefusal?: (failure: unknown) => void
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const utils = render(<ApiKeysPage onGateRefusal={onGateRefusal} />, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
         <AuthProvider>
-          <AdminKeyProvider>{children}</AdminKeyProvider>
+          <AdminKeyProvider>
+            <SessionProbe />
+            {children}
+          </AdminKeyProvider>
         </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
-  const utils = render(<AdminShell route="admin-api-keys" />, { wrapper });
+      </QueryClientProvider>
+    ),
+  });
   return { ...utils, client };
 }
 

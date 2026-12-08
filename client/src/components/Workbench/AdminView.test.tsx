@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, type ReactNode } from "react";
@@ -1030,6 +1030,119 @@ describe("the provider credentials workbench", () => {
     expect(document.getElementById("adminPanel")?.className).toContain(
       "hidden"
     );
+  });
+
+  it("locks the admin panel on a 403 and leaves it closed for a new unlock", async () => {
+    let healthAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = typeof input === "string" ? input : input.toString();
+        if (path === "/api/admin/health") {
+          healthAttempts += 1;
+          return healthAttempts === 1
+            ? jsonResponse(
+                false,
+                {
+                  error: {
+                    message: "Invalid admin key.",
+                    code: "admin_auth_invalid",
+                  },
+                },
+                403
+              )
+            : jsonResponse(true, HEALTH);
+        }
+        if (path === "/api/internal/models") return jsonResponse(true, []);
+        return jsonResponse(true, {});
+      })
+    );
+
+    const user = userEvent.setup();
+    renderWorkbench();
+    await user.type(screen.getByLabelText(/Management Key/i), "wrong-key");
+    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+
+    // The refused key re-locks the shell: the panel goes away and the
+    // reason is on the gate.
+    await waitFor(() =>
+      expect(document.getElementById("adminPanel")?.className).toContain(
+        "hidden"
+      )
+    );
+    const gate = document.getElementById("adminGate");
+    expect(gate).not.toBeNull();
+    expect(
+      within(gate as HTMLElement).getByRole("button", { name: /Unlock/i })
+    ).not.toBeNull();
+    expect(gate?.contains(document.activeElement)).toBe(true);
+
+    await user.type(screen.getByLabelText(/Management Key/i), "right-key");
+    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+    await waitFor(() =>
+      expect(
+        document.getElementById("adminContentTitle")?.textContent
+      ).toContain("Provider Credentials")
+    );
+    expect(healthAttempts).toBe(2);
+  });
+
+  it("closes the mobile drawer and focuses the gate when a 403 locks the shell", async () => {
+    let healthAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = typeof input === "string" ? input : input.toString();
+        if (path === "/api/admin/health") {
+          healthAttempts += 1;
+          return healthAttempts === 1
+            ? jsonResponse(true, HEALTH)
+            : jsonResponse(
+                false,
+                {
+                  error: {
+                    message: "Invalid management key.",
+                    code: "admin_auth_invalid",
+                  },
+                },
+                403
+              );
+        }
+        if (path === "/api/internal/models") return jsonResponse(true, []);
+        return jsonResponse(true, {});
+      })
+    );
+
+    const user = userEvent.setup();
+    const { client } = renderWorkbench();
+    await unlock(user);
+
+    const menuButton = screen.getByRole("button", { name: "Open menu" });
+    const closeButton = screen.getByRole("button", { name: "Close menu" });
+    expect(menuButton).not.toBeNull();
+    expect(closeButton).not.toBeNull();
+    await user.click(menuButton as HTMLElement);
+    expect(document.getElementById("adminNav")?.getAttribute("role")).toBe(
+      "dialog"
+    );
+
+    await client.refetchQueries({ queryKey: ["admin", "health"] });
+    await waitFor(() => {
+      const gate = document.getElementById("adminGate");
+      expect(gate).not.toBeNull();
+      expect(
+        within(gate as HTMLElement).getByRole("button", { name: /Unlock/i })
+      ).not.toBeNull();
+    });
+
+    await waitFor(() =>
+      expect(
+        document.getElementById("adminNav")?.getAttribute("role")
+      ).toBeNull()
+    );
+    expect(
+      document.getElementById("adminGate")?.contains(document.activeElement)
+    ).toBe(true);
   });
 
   it("ends the session when the credential payload is refused", async () => {
