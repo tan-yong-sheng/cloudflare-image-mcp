@@ -7,7 +7,7 @@ e2e API key source into one.
 
 ## Scope
 
-Base `8fb320d` (`origin/main`, the merge commit of #172) -> `45e0849`, the
+Base `8fb320d` (`origin/main`, the squash commit that #172 added to main) -> `45e0849`, the
 single squash commit that #174 added to main. Ten files, +60 / -157.
 
 The work happened as `95eecb5` -> `c63345e` -> `6c01d03`; none of the
@@ -15,10 +15,10 @@ three pre-squash commits is in main's history, so every reference below
 uses `45e0849` and names a pre-squash commit only where the review pass
 happened there.
 
-- `e2e/lib/target.ts` — `TargetConfig` loses `authType`, `requiresAuth`
-  and `skipIfNoAuth`; `getTargetConfig()` reads `TEST_TARGET` as a name
-  selector only and no longer re-implements the base URL; the worker-name
-  map stays and is the only place the names appear in e2e code.
+- `e2e/lib/target.ts` — `TargetConfig` loses `authType` and `requiresAuth`;
+  the unused `requiresAuth()` and `skipIfNoAuth()` helpers are deleted;
+  `getTargetConfig()` reads `TEST_TARGET` as a name selector only, while
+  `getBaseURL()` uses the shared worker-name map.
 - `e2e/lib/auth.ts` — keeps `getApiKey` and `getAuthHeaders`;
   `getAuthorizationHeader` becomes module-private; `expectUnauthorized`,
   `expectForbidden`, `withAuth`, `hasApiKey` and `shouldSkipAuthTest`
@@ -79,13 +79,27 @@ All commands run at `8fb320d` plus the pass, and again at `45e0849`.
   pass, same discovery rule under `client/src`.
 - `cd e2e && npx tsc --noEmit` — clean. This is the gate that catches a
   removed export with a live caller, so it is the one that matters here.
-- `cd e2e && npx playwright test` — 72 failed / 2 skipped, byte-identical
+- `cd e2e && npx playwright test` — 72 failed / 2 skipped over the specs
+  Playwright discovers under `e2e/tests` (the count moves when a spec is
+  added, deleted or renamed, or a `test.each` table grows), byte-identical
   to the same run in a detached worktree at unmodified `origin/main`
-  (`8fb320d`). Every failure is `ERR_NAME_NOT_RESOLVED at
-https://example.invalid/`: the suite needs `TEST_BASE_URL` (or
-  `CLOUDFLARE_ACCOUNT_ID`) plus `API_KEYS` and `ADMIN_API_KEY_E2E`, and
-  none are set locally. The 72/2 split is the no-target baseline, not a
-  pass, and it is why this pass claims nothing about e2e runtime behavior.
+  (`8fb320d`). The failures split into three environmental causes, none of
+  them a code path this pass touched:
+  - 60 DNS failures - 28 `apiRequestContext.post`, 14 `apiRequestContext.get`,
+    2 `apiRequestContext.fetch`, 15 `page.goto` at `/` and 1 at `/admin`,
+    all `ENOTFOUND example.invalid`, because `TEST_BASE_URL` (or
+    `CLOUDFLARE_ACCOUNT_ID`) is unset and the base URL falls back to the
+    placeholder host. `API_KEYS` is optional here, so the request is
+    attempted and the DNS lookup fails.
+  - 7 admin-gate failures - 6 say `ADMIN_API_KEY_E2E must be set to run the
+admin e2e` and 1 says `... to run the workbench journey`; both throw
+    before the request is made.
+  - 5 failures with no `Error:` line in the Playwright output (an
+    assertion shape the reporter prints without one).
+
+  The 72/2 split is the no-target baseline, not a pass, and it is why this
+  pass claims nothing about e2e runtime behavior. Any other count is the
+  signal.
 
 ## Merge risk
 
@@ -93,8 +107,9 @@ https://example.invalid/`: the suite needs `TEST_BASE_URL` (or
 and client edits only remove `export` keywords from symbols with no
 importer; the e2e edits touch the helper layer the Playwright suite reads,
 and the one semantic delta (`getApiKey` returning `undefined` for an empty
-entry) is absorbed by the single caller's `??` fallback. Revert is
-`git revert 45e0849`.
+entry) is absorbed by the single caller's `??` fallback. Reverting the pass
+itself is `git revert 45e0849`. This record is documentation: revert the
+PR #175 merge commit to drop it.
 
 ## Note on CI
 
