@@ -266,12 +266,27 @@ Model-specific supported sizes:
 
 The API returns standard HTTP status codes:
 
-| Status | Description                             |
-| ------ | --------------------------------------- |
-| 200    | Success                                 |
-| 400    | Bad Request - invalid parameters        |
-| 404    | Not Found - endpoint or model not found |
-| 500    | Internal Server Error                   |
+| Status | Description                                           |
+| ------ | ----------------------------------------------------- |
+| 200    | Success                                               |
+| 400    | Bad Request - invalid parameters                      |
+| 404    | Not Found - endpoint or model not found               |
+| 500    | Internal Server Error                                 |
+| 502    | Bad Gateway - upstream provider failure               |
+| 503    | Service Unavailable - no servable provider credential |
+
+**Error codes** (`error.code`; `null` when the failure carries no code):
+
+| Code                   | Status | Meaning                                                    |
+| ---------------------- | ------ | ---------------------------------------------------------- |
+| `invalid_request`      | 400    | Malformed request or parameters (detail in message)        |
+| `model_required`       | 400    | No `model` (or `model`/`modelId`/`model_id`) given         |
+| `model_not_found`      | 404    | The named model is unknown or disabled                     |
+| `internal_error`       | 500    | Our own fault (e.g. image storage), not the provider's     |
+| `provider_unavailable` | 503    | The model is known but no provider credential can serve it |
+
+On `provider_unavailable` the error also carries `servable_models`, the
+list of model ids the deployment can currently serve (ADR-004).
 
 **Error Response Format:**
 

@@ -510,6 +510,34 @@ describe("POST /v1/images/variations contract", () => {
 
     expect(res.status).toBe(400);
   });
+
+  test("storage failure maps to 500 internal_error, not 502", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { result: { image: FIXTURE_PNG_B64 } },
+          { headers: { "Content-Type": "application/json" } }
+        )
+      )
+    );
+    const env = fakeEnv();
+    env.IMAGE_BUCKET.put = async () => {
+      throw new Error("r2 down");
+    };
+    const endpoint = new OpenAIEndpoint(env, { pools: fakePools() });
+
+    const res = await endpoint.handle(
+      post("/v1/images/generations", {
+        prompt: "a beach",
+        model: SCHNELL,
+      })
+    );
+
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as any;
+    expect(body.error.code).toBe("internal_error");
+  });
 });
 
 describe("GET /v1/models contract", () => {
@@ -530,8 +558,11 @@ describe("GET /v1/models contract", () => {
     const endpoint = new OpenAIEndpoint(fakeEnv(), { pools: fakePools() });
     const res = await endpoint.handle(new Request(`${ORIGIN}/v1/models`));
     const body = (await res.json()) as any;
-    // With servable pool, should return all servable models
-    expect(body.data.length).toBeGreaterThan(0);
+    const ids = body.data.map((m: { id: string }) => m.id);
+    // Cloudflare models with a live pool credential are listed ...
+    expect(ids).toContain("@cf/black-forest-labs/flux-1-schnell");
+    // ... and openai-compat models (Agnes) with no pool credential are not.
+    expect(ids.some((id: string) => id.startsWith("agnes-"))).toBe(false);
   });
 
   test("list returns empty when no servable credentials", async () => {

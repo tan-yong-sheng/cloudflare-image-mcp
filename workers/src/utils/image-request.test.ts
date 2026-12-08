@@ -225,9 +225,9 @@ describe("collectInputImages from multipart", () => {
     ).rejects.toThrow("Invalid num_steps");
   });
 
-  test("ignores empty image entries and rejects a missing model", async () => {
+  test("rejects a missing model", async () => {
     const formData = new FormData();
-    formData.append("image", pngFile("", "empty.png"));
+    formData.append("image", pngFile("Hello"));
     formData.append("prompt", "p");
     const request = new Request("https://worker.test/v1/images/edits", {
       method: "POST",
@@ -238,9 +238,23 @@ describe("collectInputImages from multipart", () => {
       collectInputImages(request, EDIT_CONFIG)
     ).rejects.toMatchObject({
       name: "CollectionError",
-      message: expect.stringMatching(/model/i),
+      message: "model is required",
       code: "model_required",
     });
+  });
+
+  test("ignores empty image entries when a model is given", async () => {
+    const formData = new FormData();
+    formData.append("image", pngFile("", "empty.png"));
+    formData.append("prompt", "p");
+    formData.append("model", "@cf/example/edit");
+    const request = new Request("https://worker.test/v1/images/edits", {
+      method: "POST",
+      body: formData,
+    });
+
+    const collected = await collectInputImages(request, EDIT_CONFIG);
+    expect(collected.imageDataArr).toEqual([]);
   });
 
   test("whitespace-only multipart model is rejected as model_required", async () => {

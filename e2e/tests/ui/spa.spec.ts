@@ -316,13 +316,16 @@ test.describe("Playground", () => {
   test("falls back to first servable when default is not servable (#162)", async ({
     page,
   }) => {
-    // Stub the registry without the playground default: the only model is
-    // STUB_MODEL_2, so first-servable fallback must pick it (#162).
+    // The default model is listed but unavailable, so it must be filtered
+    // out before first-servable fallback picks STUB_MODEL_2 (#162).
     await page.route("**/api/internal/models", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([STUB_MODEL_2]),
+        body: JSON.stringify([
+          { ...STUB_MODEL, id: PLAYGROUND_DEFAULT_MODEL, available: false },
+          STUB_MODEL_2,
+        ]),
       });
     });
     await signIn(page);

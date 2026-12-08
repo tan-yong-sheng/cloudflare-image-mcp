@@ -551,17 +551,25 @@ export class ImageGeneratorService {
       };
     }
 
-    // Upload to R2 storage
-    const uploadResult = await this.store.uploadImage(
-      extracted.kind === "base64"
-        ? cleanBase64(extracted.data)
-        : extracted.data,
-      {
-        model: model.id,
-        prompt,
-        parameters,
-      }
-    );
+    // Upload to R2 storage. A storage fault is ours, not the provider's:
+    // name it internal_error so the endpoint answers 500, not 502 (ADR-004).
+    let uploadResult;
+    try {
+      uploadResult = await this.store.uploadImage(
+        extracted.kind === "base64"
+          ? cleanBase64(extracted.data)
+          : extracted.data,
+        {
+          model: model.id,
+          prompt,
+          parameters,
+        }
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Image storage failed: ${message}`);
+      return { success: false, error: message, errorCode: "internal_error" };
+    }
 
     return {
       success: true,
@@ -587,7 +595,10 @@ export class ImageGeneratorService {
     editCapabilities?: ModelConfig["editCapabilities"];
   }> {
     const models = listRegistryModels(Object.fromEntries(this.models));
-    if (options?.servableOnly && this.pools) {
+    if (options?.servableOnly) {
+      // No pool set means nothing is servable: advertise the empty set
+      // rather than every exposed model (Cubic #163).
+      if (!this.pools) return [];
       return models
         .filter((config) => isModelServable(config, this.pools!))
         .map((config) => ({

@@ -80,7 +80,7 @@ caller's behalf.
 4. **A zero-credential install is a setup state, not a fault.** The Worker
    boots — it must, in order to serve `/admin` so the first credential can be
    added. `/v1/models` is empty and inference returns 503
-   `no_provider_configured`. It never returns 5xx-with-null-code for a state
+   `provider_unavailable`. It never returns 5xx-with-null-code for a state
    the operator can fix in the admin UI.
 5. **The default survives in exactly one place: the playground.** A single
    explicit constant preselects the model in the web UI; it is renamed to say

@@ -346,6 +346,19 @@ describe("runOnce text-to-image", () => {
     expect(result.servableModels).not.toContain(IMG2IMG_MODEL);
   });
 
+  test("storage failure is internal_error, not an upstream failure", async () => {
+    const { generator, store } = setup();
+    store.uploadImage = async () => {
+      throw new Error("R2 unavailable");
+    };
+
+    const result = await generator.runOnce(textRequest());
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("internal_error");
+    expect(result.error).toContain("R2 unavailable");
+  });
+
   test("empty transport result returns a no-image error", async () => {
     const { generator, transport } = setup();
     transport.enqueue({ unexpected: "shape" });

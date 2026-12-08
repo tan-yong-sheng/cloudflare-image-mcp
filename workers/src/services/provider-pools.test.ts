@@ -224,10 +224,32 @@ describe("model availability rule", () => {
         transport: "cloudflare-rest",
         pool: poolFor("k1"),
       },
+      {
+        providerId: "agnes",
+        transport: "openai-compat",
+        pool: poolFor("k2"),
+      },
     ]);
 
+    // Two servable models with a non-servable one between them: the output
+    // must keep input order, not pool iteration order.
+    const ordered = [
+      { id: "first-cf", provider: "cf", inferenceProvider: "cloudflare-rest" },
+      { id: "no-pool", provider: "x", inferenceProvider: "other" },
+      {
+        id: "second-agnes",
+        provider: "agnes",
+        inferenceProvider: "openai-compat",
+      },
+    ];
+
+    expect(listServableModels(ordered, pools).map((m) => m.id)).toEqual([
+      "first-cf",
+      "second-agnes",
+    ]);
     expect(listServableModels(models, pools).map((m) => m.id)).toEqual([
       "flux",
+      "agnes",
     ]);
     expect(
       listServableModels(models, new ProviderPools([])).map((m) => m.id)

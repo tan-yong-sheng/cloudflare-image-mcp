@@ -416,6 +416,7 @@ export class OpenAIEndpoint {
    * - 404, code=model_not_found (model absent from registry)
    * - 503, code=provider_unavailable (model known, no servable credential)
    * - 502, code=null (upstream provider failure)
+   * - 500, code=internal_error (our own fault, e.g. storage)
    * - 400/500 validation/operational fallback (pre-existing)
    *
    * A batch that failed part-way still carries the images that succeeded
@@ -444,13 +445,18 @@ export class OpenAIEndpoint {
       status = 503;
       type = "api_error";
       code = "provider_unavailable";
+    } else if (result.errorCode === "internal_error") {
+      // Our own fault (e.g. R2 upload), not the provider's: 500 (ADR-004).
+      status = 500;
+      type = "api_error";
+      code = "internal_error";
     } else if (result.validationError === true) {
       status = 400;
       type = "invalid_request_error";
       // Keep CollectionError.code from #158 (e.g., model_required)
       code = null; // Already in result.error via CollectionError
     } else {
-      // Upstream failure or operational error (ADR-004 / #159: 502)
+      // Upstream provider failure (ADR-004 / #159: 502)
       status = 502;
       type = "api_error";
       code = null;
@@ -486,7 +492,8 @@ export class OpenAIEndpoint {
 
   /**
    * Create error response (catch-all for unexpected errors).
-   * ADR-004 / #159: upstream failures map to 502.
+   * ADR-004 / #159: this is an internal fault, so it stays 500 — 502 is
+   * reserved for upstream provider failures.
    */
   private errorResponse(error: unknown): Response {
     const message = error instanceof Error ? error.message : String(error);
@@ -499,7 +506,7 @@ export class OpenAIEndpoint {
         },
       }),
       {
-        status: 502,
+        status: 500,
         headers: { ...this.corsHeaders, "Content-Type": "application/json" },
       }
     );

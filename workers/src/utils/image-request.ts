@@ -98,7 +98,21 @@ export class CollectionError extends Error {
  * whitespace-only values count as omitted (ADR-004 / #158).
  */
 function requireModel(raw: unknown): string {
-  if (typeof raw !== "string" || raw.trim() === "") {
+  // null/undefined (absent field) and blank strings are "omitted";
+  // any other non-string is a wrong-type mistake worth naming.
+  if (raw === null || raw === undefined || raw === "") {
+    throw new CollectionError("model is required", {
+      code: "model_required",
+      param: "model",
+    });
+  }
+  if (typeof raw !== "string") {
+    throw new CollectionError(
+      "model must be a string: the model id, or null to omit it",
+      { code: "model_required", param: "model" }
+    );
+  }
+  if (raw.trim() === "") {
     throw new CollectionError("model is required", {
       code: "model_required",
       param: "model",

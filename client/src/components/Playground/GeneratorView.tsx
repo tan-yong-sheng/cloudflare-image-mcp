@@ -332,9 +332,11 @@ export function GeneratorView() {
               }
               disabled={!credentialsConfigured || selectable.length === 0}
               unavailableReason={
-                !credentialsConfigured
-                  ? "No API keys configured"
-                  : "No servable models for the configured credentials"
+                models.isError
+                  ? "Could not load models"
+                  : !credentialsConfigured
+                    ? "No API keys configured"
+                    : "No servable models for the configured credentials"
               }
               error={
                 models.isError
