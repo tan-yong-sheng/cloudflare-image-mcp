@@ -106,13 +106,17 @@ export class ProviderPools {
   }
 
   /**
-   * Any provider holding a credential at all, cooldown aside.
+   * Any provider holding an enabled, positively weighted credential,
+   * cooldown aside.
    *
    * This is the snapshot-cache's guard, not a health signal: it asks
    * "does the current snapshot still hold credentials?", so a pool whose
    * every key is cooling down must still count as holding them. Using the
    * cooldown-aware predicate here would skip the wrong-data-key guard
    * exactly when a reload is most dangerous.
+   *
+   * Disabled and zero-weight rows do not count: they are not credentials
+   * the Worker could dispatch to.
    */
   hasAnyConfigured(): boolean {
     return this.entries.some((e) => e.pool.entries().length > 0);
