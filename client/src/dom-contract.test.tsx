@@ -449,6 +449,101 @@ describe("the workbench's DOM contract", () => {
     }
   });
 
+  it("leaves modal mode when the viewport crosses to the desktop rail", async () => {
+    const originalWidth = window.innerWidth;
+    const matchMediaDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "matchMedia"
+    );
+    const offsetParentDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetParent"
+    );
+    let breakpointListener: ((event: MediaQueryListEvent) => void) | undefined;
+    const media = {
+      matches: false,
+      media: "(min-width: 768px)",
+      onchange: null,
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject
+      ) => {
+        breakpointListener = listener as (event: MediaQueryListEvent) => void;
+      },
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => media),
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+      configurable: true,
+      get: () => document.body,
+    });
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      const nav = document.getElementById("adminNav") as HTMLElement;
+      expect(nav.getAttribute("role")).toBe("dialog");
+      const focusables = Array.from(
+        nav.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+      const first = focusables[0];
+      focusables[focusables.length - 1].focus();
+
+      Object.defineProperty(window, "innerWidth", {
+        value: 800,
+        writable: true,
+        configurable: true,
+      });
+      breakpointListener?.({ matches: true } as MediaQueryListEvent);
+
+      await waitFor(() => expect(nav.getAttribute("role")).toBeNull());
+      expect(nav.getAttribute("aria-modal")).toBeNull();
+      // The focused nav item stays in the now-visible rail; the hidden
+      // mobile menu button does not steal focus during the resize.
+      expect(nav.contains(document.activeElement)).toBe(true);
+      await user.tab();
+      expect(document.activeElement).not.toBe(first);
+    } finally {
+      if (matchMediaDescriptor) {
+        Object.defineProperty(window, "matchMedia", matchMediaDescriptor);
+      } else {
+        Reflect.deleteProperty(window, "matchMedia");
+      }
+      if (offsetParentDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetParent",
+          offsetParentDescriptor
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetParent");
+      }
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
   it("closes the drawer on Escape without leaving the admin area", async () => {
     // The workbench listens for Escape on the document and clears the
     // hash, which would leave the admin area and lock the key. The

@@ -118,6 +118,8 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   useEffect(() => {
     if (wasUnlocked.current && adminKey === null) {
       clearSecretState();
+      setReadError(null);
+      setMutationError(null);
     }
     wasUnlocked.current = adminKey !== null;
   }, [adminKey, clearSecretState]);

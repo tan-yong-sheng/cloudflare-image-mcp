@@ -20,11 +20,13 @@ export function useModalDrawer({
   open,
   drawerRef,
   returnFocusRef,
+  restoreFocusRef,
   onClose,
 }: {
   open: boolean;
   drawerRef: RefObject<HTMLElement | null>;
   returnFocusRef: RefObject<HTMLElement | null>;
+  restoreFocusRef: { current: boolean };
   onClose: () => void;
 }) {
   // Moving focus in, containing Tab, and handling Escape are one concern:
@@ -76,6 +78,23 @@ export function useModalDrawer({
     return () => drawer.removeEventListener("keydown", onKeyDown, true);
   }, [open, drawerRef, onClose]);
 
+  // A drawer that was opened below md must stop being modal if the
+  // viewport crosses into the desktop rail. The current nav item stays
+  // visible there, so closing for this reason must not return focus to the
+  // now-hidden menu button.
+  useEffect(() => {
+    if (!open) return;
+    const media = window.matchMedia?.("(min-width: 768px)");
+    if (!media) return;
+    const onBreakpointChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) return;
+      restoreFocusRef.current = false;
+      onClose();
+    };
+    media.addEventListener("change", onBreakpointChange);
+    return () => media.removeEventListener("change", onBreakpointChange);
+  }, [open, onClose, restoreFocusRef]);
+
   // Hand focus back to whatever opened the drawer. This runs on the
   // closing render, after the drawer has left the accessibility tree.
   const wasOpen = useRef(open);
@@ -84,12 +103,14 @@ export function useModalDrawer({
     if (
       wasOpen.current &&
       !open &&
+      restoreFocusRef.current &&
       drawer &&
       (drawer.contains(document.activeElement) ||
         document.activeElement === document.body)
     ) {
       returnFocusRef.current?.focus();
     }
+    restoreFocusRef.current = true;
     wasOpen.current = open;
-  }, [open, drawerRef, returnFocusRef]);
+  }, [open, drawerRef, returnFocusRef, restoreFocusRef]);
 }

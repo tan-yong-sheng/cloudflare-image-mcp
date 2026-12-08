@@ -99,5 +99,22 @@ describe("the page's two error slots", () => {
     expect(document.getElementById("apiKeysError")?.textContent).toContain(
       "rotate exploded"
     );
+
+    // Locking the shell clears both errors. A later unlock starts with a
+    // clean page rather than showing the previous session's failed action.
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await waitFor(() =>
+      expect(document.getElementById("apiKeysError")?.className).toContain(
+        "hidden"
+      )
+    );
+    await user.type(screen.getByLabelText(/Management Key/i), "management-key");
+    await user.click(screen.getByTestId("adminUnlock"));
+    await waitFor(() =>
+      expect(document.getElementById("adminCallerKeyRotate-1")).not.toBeNull()
+    );
+    expect(document.getElementById("apiKeysError")?.className).toContain(
+      "hidden"
+    );
   });
 });

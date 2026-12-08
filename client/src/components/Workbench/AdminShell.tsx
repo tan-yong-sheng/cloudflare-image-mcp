@@ -53,6 +53,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
   // opened it when it closes.
   const drawerRef = useRef<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const restoreFocusOnCloseRef = useRef(true);
 
   const unlocked = adminKey !== null;
 
@@ -103,6 +104,10 @@ export function AdminShell({ route }: { route: AdminRoute }) {
   // opened it: the drawer is modal below `md`, so focus must not stay on
   // a link that has just left the screen.
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+  const openMobileMenu = useCallback(() => {
+    restoreFocusOnCloseRef.current = true;
+    setMobileMenuOpen(true);
+  }, []);
 
   // Moving between spaces must not leave focus on the nav item; the
   // operator's next Tab should start from the screen they just opened.
@@ -122,6 +127,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     open: mobileMenuOpen,
     drawerRef,
     returnFocusRef: menuButtonRef,
+    restoreFocusRef: restoreFocusOnCloseRef,
     onClose: closeMobileMenu,
   });
 
@@ -381,7 +387,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
               type="button"
               ref={menuButtonRef}
               className="md:hidden flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-lg text-text hover:bg-[var(--secondary)] transition-colors border border-border"
-              onClick={() => setMobileMenuOpen(true)}
+              onClick={openMobileMenu}
               aria-label="Open menu"
               aria-expanded={mobileMenuOpen}
               aria-controls="adminNav"
