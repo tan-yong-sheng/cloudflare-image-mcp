@@ -102,6 +102,18 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
     unlockedRef.current = adminKey !== null;
   }, [adminKey]);
 
+  // Locking ends the session from anywhere - the rail's lock button, the
+  // sign-out, or a key the server refused - and the one-shot secret goes
+  // with it. A created or rotated secret is shown exactly once; leaving
+  // it in state would let a second unlock redisplay it.
+  const wasUnlocked = useRef(false);
+  useEffect(() => {
+    if (wasUnlocked.current && adminKey === null) {
+      clearSecretState();
+    }
+    wasUnlocked.current = adminKey !== null;
+  }, [adminKey, clearSecretState]);
+
   // A notice fades on its own, the way the workbench's notice does.
   useEffect(() => {
     if (!notice) return;
@@ -112,6 +124,10 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   useEffect(() => {
     if (!callerKeys.isError) {
       handledError.current = null;
+      // The list loaded, so the previous read's error is no longer true of
+      // the page: a stale message would keep claiming a failure the server
+      // has since answered.
+      setPanelError(null);
       return;
     }
     if (handledError.current === callerKeys.error) return;
@@ -180,7 +196,7 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
       </p>
 
       <div
-        id="adminCallerKeys"
+        id="adminCallerKeysPanel"
         className={`space-y-4${unlocked ? "" : " hidden"}`}
       >
         {/*

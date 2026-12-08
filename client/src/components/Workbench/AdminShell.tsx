@@ -97,8 +97,12 @@ export function AdminShell({ route }: { route: AdminRoute }) {
   // Default to collapsed on tablet (< 1024px) to preserve table width, expanded on larger screens (>= 1024px)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("adminSidebarCollapsed");
-      if (stored !== null) return stored === "true";
+      try {
+        const stored = localStorage.getItem("adminSidebarCollapsed");
+        if (stored !== null) return stored === "true";
+      } catch {
+        // storage disabled or unavailable
+      }
       return window.innerWidth < 1024;
     }
     return false;
@@ -197,7 +201,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
         className={`fixed md:sticky top-0 bottom-0 left-0 h-screen flex flex-col flex-shrink-0 border-r border-border bg-[var(--card-bg)] transition-all duration-300 z-50 ${
           mobileMenuOpen
             ? "translate-x-0 shadow-2xl"
-            : "-translate-x-full md:translate-x-0"
+            : "-translate-x-full max-md:invisible md:visible md:translate-x-0"
         } ${compactRail ? "md:w-20" : "w-72 md:w-56 lg:w-60"}`}
       >
         {/*
@@ -325,6 +329,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
                     id={`adminNav-${space.route}`}
                     href={space.hash}
                     aria-current={active ? "page" : undefined}
+                    aria-label={compactRail ? space.label : undefined}
                     onClick={() => setMobileMenuOpen(false)}
                     className={`flex items-center min-h-[48px] h-12 px-3 py-3 rounded-lg text-sm transition-colors duration-150 relative ${
                       compactRail ? "md:justify-center" : "gap-3"
@@ -436,8 +441,10 @@ export function AdminShell({ route }: { route: AdminRoute }) {
           </div>
         </header>
 
-        {/* Main Content Container */}
-        <main className="flex-1 p-4 sm:p-6 overflow-y-auto">
+        {/* Main Content Container. A div, not a <main>: the screen below
+            is the page's main landmark, and two nested main landmarks are
+            invalid HTML. */}
+        <div className="flex-1 p-4 sm:p-6 overflow-y-auto">
           <div className="max-w-6xl mx-auto w-full">
             <div id="adminContent" className="min-w-0" tabIndex={-1}>
               {route === "admin" ? (
@@ -457,7 +464,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
               />
             </div>
           </div>
-        </main>
+        </div>
       </div>
     </div>
   );

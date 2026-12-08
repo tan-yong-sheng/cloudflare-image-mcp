@@ -209,14 +209,17 @@ export function AdminView({ onGateRefusal }: AdminViewProps) {
       id="adminView"
       className="min-w-0"
       role="main"
-      aria-labelledby="adminViewTitle"
+      aria-labelledby="adminContentTitle"
     >
       <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
         <div>
-          <h2 className="text-lg font-bold flex items-center gap-2">
+          <h1
+            id="adminContentTitle"
+            className="text-lg font-bold flex items-center gap-2"
+          >
             <i className="fa-solid fa-server text-primary" />
             Provider Credentials
-          </h2>
+          </h1>
           <p className="text-xs text-muted">
             Credentials authenticating this Worker to upstream model providers
           </p>
@@ -264,14 +267,14 @@ export function AdminView({ onGateRefusal }: AdminViewProps) {
             className="card p-4 md:w-64 flex-shrink-0"
             aria-label="Provider families"
           >
-            <h1
+            <h2
               id="adminViewTitle"
               className="text-xl font-bold flex items-center mb-4 pb-3 border-b border-gray-700 min-w-0 break-words"
               tabIndex={-1}
             >
               <i className="fa-solid fa-server mr-2 text-primary" />
               Administration
-            </h1>
+            </h2>
             <FamilyRail
               providers={providers}
               keys={keys}

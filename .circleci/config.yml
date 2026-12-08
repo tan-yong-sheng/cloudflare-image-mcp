@@ -24,8 +24,8 @@ jobs:
 
       - restore_cache:
           keys:
-            - node-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
-            - node-cache-v1-
+            - npm-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
+            - npm-cache-v1-
 
       - run:
           name: Agent doc pointers
@@ -88,11 +88,14 @@ jobs:
             fi
             echo "✅ Version consistent: $PKG"
 
+      # Cache the npm package store, not node_modules: `npm ci` deletes
+      # node_modules before installing, so a cached tree buys nothing while
+      # still costing restore and save time. The store is what npm actually
+      # reuses. Mirrors the `cache: "npm"` setup in the GitHub workflow.
       - save_cache:
-          key: node-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
+          key: npm-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
           paths:
-            - workers/node_modules
-            - client/node_modules
+            - ~/.npm
 
 workflows:
   pr-checks:

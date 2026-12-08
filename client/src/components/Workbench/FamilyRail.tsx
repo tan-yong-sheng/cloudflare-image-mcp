@@ -48,9 +48,11 @@ export function FamilyRail({
             aria-pressed={active}
             onClick={() => onSelect(provider.id)}
           >
-            <div className="flex items-center text-sm font-medium whitespace-nowrap">
+            <div className="flex items-center text-sm font-medium">
               <FamilyMark providerId={provider.id} />
-              {provider.displayName || provider.id}
+              <span className="min-w-0 break-words">
+                {provider.displayName || provider.id}
+              </span>
             </div>
             <div className="text-xs text-muted mt-1">
               {enabled}/{familyKeys.length} active

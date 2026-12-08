@@ -8,6 +8,7 @@ import { AuthProvider } from "./app/auth";
 import { ThemeProvider } from "./app/theme";
 import { AdminShell } from "./components/Workbench/AdminShell";
 import { GeneratorView } from "./components/Playground/GeneratorView";
+import { useHashRoute } from "./app/hash-route";
 
 /**
  * The DOM contract.
@@ -108,6 +109,16 @@ function newClient() {
   return new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+}
+
+/**
+ * The admin shell as the app mounts it: the route comes from the hash,
+ * so a hash change really does swap the screen.
+ */
+function RoutedAdminShell() {
+  const route = useHashRoute();
+  if (route !== "admin" && route !== "admin-api-keys") return null;
+  return <AdminShell route={route} />;
 }
 
 describe("the generator's DOM contract", () => {
@@ -282,7 +293,10 @@ describe("the workbench's DOM contract", () => {
   it("moves between the two spaces through the rail and keeps one session", async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+    // The shell is mounted the way the app mounts it: the route comes from
+    // the hash, so clicking a rail entry really swaps the screen.
+    window.location.hash = "#admin";
+    render(<RoutedAdminShell />, { wrapper: wrapper(newClient()) });
 
     await user.type(screen.getByLabelText(/Management Key/i), "management-key");
     await user.click(screen.getByRole("button", { name: /Unlock/i }));
@@ -299,8 +313,11 @@ describe("the workbench's DOM contract", () => {
     // Following the API-keys entry lands on that route.
     await user.click(screen.getByRole("link", { name: /API keys/i }));
     await waitFor(() => expect(window.location.hash).toBe("#admin/api-keys"));
-    // The gate stays unlocked with the mock route held at admin, which is
-    // what "one session across the two screens" means.
+    // The other screen is really rendered, and the gate stays unlocked:
+    // one session across the two screens.
+    await waitFor(() =>
+      expect(document.getElementById("apiKeysView")).not.toBeNull()
+    );
     expect(document.getElementById("adminGate")?.className).toContain("hidden");
   });
 

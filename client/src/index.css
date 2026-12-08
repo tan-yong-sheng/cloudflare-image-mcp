@@ -351,9 +351,11 @@ textarea:focus {
   width: 100%;
 }
 
-/* Utility class used to hide elements dynamically when an condition is met.
-   Must NOT use !important because Tailwind responsive variants like md:flex
-   need to override it (e.g. max-md:hidden). */
+/* Utility class used to hide elements dynamically when a condition is met.
+   Must NOT use !important: this rule is unlayered, so it wins over any
+   Tailwind utility of equal specificity (including responsive variants
+   such as `md:flex`). Only a variant with higher specificity, such as
+   `group-hover:`, can override `.hidden`. */
 .hidden {
   display: none;
 }
@@ -529,10 +531,12 @@ textarea:focus {
   }
 }
 
-/* Desktop: apply safe-area inset only if device reports it (e.g., tablet with notch) */
+/* Desktop: add the safe-area inset on top of the utility padding, so a
+   device that reports an inset (a tablet with a notch) keeps clear of it
+   and a device that does not keeps its normal top padding. */
 @media (min-width: 768px) {
   .pt-safe-top {
-    padding-top: env(safe-area-inset-top, 0px);
+    padding-top: calc(1rem + env(safe-area-inset-top, 0px));
   }
 }
 
