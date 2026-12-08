@@ -229,7 +229,9 @@ export class ImageGeneratorService {
     // Model exists but check if servable (ADR-004 / #159: 503 provider_unavailable)
     if (this.pools && !isModelServable(model, this.pools)) {
       const servableModels = listServableModels(
-        listRegistryModels(),
+        // The overlaid registry, not the base one: a model the exposure
+        // overlay disabled must not be advertised as servable (Kody #163).
+        listRegistryModels(Object.fromEntries(this.models)),
         this.pools
       );
       return {

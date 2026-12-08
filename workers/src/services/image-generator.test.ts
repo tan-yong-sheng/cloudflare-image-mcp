@@ -312,6 +312,40 @@ describe("runOnce text-to-image", () => {
     expect(result.servableModels).toEqual([]);
   });
 
+  test("provider_unavailable servableModels respects the exposure overlay", async () => {
+    // cloudflare-rest is servable (fakePools), the Agnes transport is not,
+    // so an Agnes request 503s with the servable list. The overlay disables
+    // one servable model: it must not be advertised (Kody #163).
+    const overlay: ExposureOverlay = new Map([
+      [
+        IMG2IMG_MODEL,
+        { enabled: false, alias: null, isDefault: false, excludedScopes: [] },
+      ],
+    ]);
+    const env = {
+      CLOUDFLARE_ACCOUNT_ID: "account",
+      CLOUDFLARE_API_TOKEN: "token",
+      IMAGE_EXPIRY_HOURS: "24",
+      IMAGE_BUCKET: {},
+    } as unknown as Env;
+    const generator = new ImageGeneratorService(env, {
+      transport: new MemoryTransport(),
+      store: new MemoryStore(),
+      pools: fakePools(),
+      exposureOverlay: overlay,
+    });
+
+    const result = await generator.runOnce({
+      modelId: "agnes-image-2.5-flash",
+      prompt: "a cat",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.errorCode).toBe("provider_unavailable");
+    expect(result.servableModels).toContain(TEXT_MODEL);
+    expect(result.servableModels).not.toContain(IMG2IMG_MODEL);
+  });
+
   test("empty transport result returns a no-image error", async () => {
     const { generator, transport } = setup();
     transport.enqueue({ unexpected: "shape" });

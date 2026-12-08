@@ -294,12 +294,16 @@ test.describe("Playground", () => {
   test("preselects the playground default when servable (#162)", async ({
     page,
   }) => {
-    // Stub the registry with the playground default model
+    // Two models, default LAST: first-item fallback would pick STUB_MODEL_2,
+    // so only real default-preference selects the playground default (#162).
     await page.route("**/api/internal/models", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([{ ...STUB_MODEL, id: PLAYGROUND_DEFAULT_MODEL }]),
+        body: JSON.stringify([
+          STUB_MODEL_2,
+          { ...STUB_MODEL, id: PLAYGROUND_DEFAULT_MODEL },
+        ]),
       });
     });
     await signIn(page);
@@ -312,19 +316,20 @@ test.describe("Playground", () => {
   test("falls back to first servable when default is not servable (#162)", async ({
     page,
   }) => {
-    // Stub the registry without the playground default
+    // Stub the registry without the playground default: the only model is
+    // STUB_MODEL_2, so first-servable fallback must pick it (#162).
     await page.route("**/api/internal/models", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify([STUB_MODEL]),
+        body: JSON.stringify([STUB_MODEL_2]),
       });
     });
     await signIn(page);
 
     const picker = page.locator("#model");
     await expect(picker).toBeEnabled({ timeout: 15000 });
-    expect(await picker.inputValue()).toBe(STUB_MODEL.id);
+    expect(await picker.inputValue()).toBe(STUB_MODEL_2.id);
   });
 });
 
