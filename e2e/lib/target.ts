@@ -21,8 +21,8 @@ export interface TargetConfig {
 }
 
 /**
- * The Worker names per target. One owner: the e2e base URL and the
- * deploy job both derive the URL from these names.
+ * The Worker names per target, used to build the base URL in
+ * getBaseURL() and listed here only for that construction.
  */
 const WORKER_NAMES: Record<TestTarget, string> = {
   staging: "cloudflare-image-workers-staging",
