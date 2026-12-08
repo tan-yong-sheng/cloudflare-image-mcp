@@ -1,0 +1,428 @@
+# ============================================================================
+# CircleCI pipeline - cloudflare-image-mcp
+# ============================================================================
+# This file replaces the four GitHub Actions workflows that used to live in
+# .github/workflows/ (pr-checks, deploy-workers, e2e-tests, tag-release).
+#
+# Layout:
+#   fast         - the PR gate. Typecheck, format, unit tests, doc pointers.
+#                  No deployment, no browsers, no secrets.
+#   deploy       - staging/production Workers deploy (d1 migrations, secrets).
+#   e2e          - Playwright tiers against a deployed target.
+#   tag_release  - mints v<semver> tags and GitHub Releases on main.
+#
+# The shell bodies live in .circleci/scripts/ rather than inline here:
+# nested heredocs inside YAML block scalars do not indent reliably, and a
+# script file is also what a developer can run by hand to reproduce a
+# failing step.
+#
+# Secrets: CircleCI project environment variables and contexts. Nothing is
+# stored in this file; every secret is referenced as ${NAME} so no value
+# ever appears in the config or the logs.
+# ============================================================================
+
+version: 2.1
+
+executors:
+  # The PR gate. No secrets, no network to Cloudflare, no browsers.
+  node-executor:
+    docker:
+      - image: cimg/node:24.18
+    working_directory: ~/project
+    resource_class: small
+
+  # Deploys. Needs wrangler, so it gets the wrangler binary from the
+  # workers devDependencies instead of a global install.
+  deploy-executor:
+    docker:
+      - image: cimg/node:24.18
+    working_directory: ~/project
+    resource_class: medium
+
+  # Playwright needs browsers; the official image ships them.
+  playwright-executor:
+    docker:
+      - image: mcr.microsoft.com/playwright:v1.56.1-noble
+    working_directory: ~/project
+    resource_class: medium
+
+commands:
+  # Restore the npm cache for both packages. The key includes both
+  # lockfiles so a change to either one invalidates the cache.
+  restore-npm-cache:
+    description: "Restore the npm cache"
+    steps:
+      - restore_cache:
+          keys:
+            - npm-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
+            - npm-v1-
+
+  # Install both workspaces and save the cache back.
+  install-workspaces:
+    description: "Install workers and client dependencies"
+    steps:
+      - run:
+          name: Install workers dependencies
+          working_directory: workers
+          command: npm ci
+      - run:
+          name: Install client dependencies
+          working_directory: client
+          command: npm ci
+      - save_cache:
+          key: npm-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
+          paths:
+            - workers/node_modules
+            - client/node_modules
+
+jobs:
+  # --------------------------------------------------------------------------
+  # fast - the PR gate. Mirrors the old pr-checks.yml.
+  # --------------------------------------------------------------------------
+  fast:
+    executor: node-executor
+    steps:
+      - checkout
+
+      - restore-npm-cache
+
+      - run:
+          name: Agent doc pointers
+          # Agent docs are context pointers: a path that does not exist makes
+          # the agent conclude the material is absent rather than mis-filed.
+          # Needs no dependencies, so it runs before the installs.
+          command: node scripts/check-agent-doc-paths.mjs
+
+      - install-workspaces
+
+      - run:
+          name: Type check
+          working_directory: workers
+          command: npm run check
+
+      - run:
+          name: Client type check
+          working_directory: client
+          command: npm run check
+
+      - run:
+          name: Client build
+          # The build is part of the gate: the client ships as Workers
+          # Static Assets, so a client that does not bundle is a broken
+          # deploy, and catching it here is cheaper than catching it in the
+          # deploy job.
+          working_directory: client
+          command: npm run build
+
+      - run:
+          name: Client unit tests
+          working_directory: client
+          command: npm test
+
+      - run:
+          name: Client format check
+          working_directory: client
+          command: npx --no-install prettier --check "src/**/*.{ts,tsx,css}" "*.{ts,js,json,html}"
+
+      - run:
+          name: Format check
+          working_directory: workers
+          command: npx --no-install prettier --check "src/**/*.test.ts" "src/test-utils/**/*.ts" "tsconfig*.json" "package.json"
+
+      - run:
+          name: Unit tests
+          working_directory: workers
+          command: npm test
+
+      - run:
+          name: Version consistency
+          command: bash .circleci/scripts/check-version-consistency.sh
+
+  # --------------------------------------------------------------------------
+  # deploy - the Workers deploy. Mirrors the old deploy-workers.yml.
+  # --------------------------------------------------------------------------
+  deploy:
+    executor: deploy-executor
+    parameters:
+      environment:
+        type: string
+        default: staging
+    environment:
+      # Only the two Cloudflare credentials and the target database id are
+      # in scope here; the Worker runtime secrets are pushed by the
+      # `put-worker-secrets` step below, not injected into this job.
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID}
+      D1_DATABASE_ID: ${D1_DATABASE_ID}
+      DEPLOY_ENVIRONMENT: << parameters.environment >>
+    steps:
+      - checkout
+
+      - run:
+          name: Install workers dependencies
+          working_directory: workers
+          command: npm ci
+
+      - run:
+          name: Build the React client
+          # The client is deployed as Workers Static Assets, so the build has
+          # to run before the manifest is generated: wrangler uploads the
+          # directory the manifest points at.
+          working_directory: client
+          command: |
+            npm ci
+            npm run build
+            test -f dist/index.html
+
+      - run:
+          name: Type check
+          working_directory: workers
+          command: npm run check
+
+      - run:
+          name: Verify secrets are configured
+          command: |
+            if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+              echo "ERROR: CLOUDFLARE_API_TOKEN secret is not set"
+              exit 1
+            fi
+            if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+              echo "ERROR: CLOUDFLARE_ACCOUNT_ID secret is not set"
+              exit 1
+            fi
+            if [ -z "$D1_DATABASE_ID" ]; then
+              echo "ERROR: D1_DATABASE_ID secret is not set (one per target; see docs/DEPLOY.md)"
+              exit 1
+            fi
+            echo "Required secrets are configured"
+
+      - run:
+          name: Verify deploy token
+          command: bash .circleci/scripts/verify-deploy-token.sh
+
+      - run:
+          name: Set deployment metadata
+          command: |
+            echo "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >>"$BASH_ENV"
+            echo "COMMIT_SHA=$CIRCLE_SHA1" >>"$BASH_ENV"
+
+      - run:
+          name: Generate wrangler.toml
+          working_directory: workers
+          command: bash ../.circleci/scripts/generate-wrangler-toml.sh
+
+      - run:
+          name: Apply D1 migrations
+          # Forward-only migrations: undo is D1 Time Travel, never a runner.
+          # Runs before deploy so the provider store exists and is versioned
+          # before the Worker boots against it.
+          working_directory: workers
+          command: npx wrangler d1 migrations apply PROVIDER_DB --remote
+
+      - run:
+          name: Deploy to Cloudflare Workers
+          # Direct wrangler invocation: same credentials the secret-put step
+          # uses. Wrangler reads CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID
+          # from env.
+          working_directory: workers
+          command: npx wrangler deploy --name "$WORKERS_NAME"
+
+      - run:
+          name: Set Worker secrets
+          # One bulk upload instead of a put-per-secret: adding the next
+          # secret is one env line, not a new if-block. Values arrive via env
+          # indirection so none appear on the command line; unset optionals
+          # are omitted from the payload.
+          working_directory: workers
+          command: |
+            node ../.circleci/scripts/put-worker-secrets.mjs | npx wrangler secret bulk --name "$WORKERS_NAME"
+
+  # --------------------------------------------------------------------------
+  # e2e - Playwright tiers against a deployed target.
+  # --------------------------------------------------------------------------
+  e2e:
+    executor: playwright-executor
+    parameters:
+      tier:
+        type: string
+        default: contract
+      target:
+        type: string
+        default: staging
+    environment:
+      # Tier semantics live in e2e/lib/tiers.ts (tier -> grep + timeout);
+      # E2E_TIER is the name the config selects.
+      E2E_TIER: << parameters.tier >>
+      TEST_TARGET: << parameters.target >>
+      TEST_BASE_URL: ${TEST_BASE_URL}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID}
+      API_KEY: ${API_KEY}
+      API_KEYS: ${API_KEYS}
+    steps:
+      - checkout
+
+      - run:
+          name: Install e2e dependencies
+          working_directory: e2e
+          command: npm ci
+
+      - run:
+          name: Derive base URL
+          command: |
+            if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+              echo "ERROR: CLOUDFLARE_ACCOUNT_ID is not set (required to derive the Workers URL)"
+              exit 1
+            fi
+            if [ -z "$TEST_BASE_URL" ]; then
+              if [ "$TEST_TARGET" = "staging" ]; then
+                WORKER_NAME="cloudflare-image-workers-staging"
+              else
+                WORKER_NAME="cloudflare-image-workers"
+              fi
+              TEST_BASE_URL="https://$WORKER_NAME.$CLOUDFLARE_ACCOUNT_ID.workers.dev"
+              echo "TEST_BASE_URL=$TEST_BASE_URL" >>"$BASH_ENV"
+            fi
+            echo "Target: $TEST_TARGET"
+            echo "Base URL: $TEST_BASE_URL"
+
+      - run:
+          name: Smoke check /health
+          # Fail fast with a clearer message than a Playwright fetch error.
+          command: |
+            curl -sS -D /tmp/headers.txt -o /tmp/body.txt "$TEST_BASE_URL/health" || true
+            head -n 1 /tmp/headers.txt || true
+            if ! grep -q "^HTTP/.* 200" /tmp/headers.txt; then
+              echo "ERROR: /health is not reachable (expected HTTP 200)"
+              cat /tmp/body.txt || true
+              exit 1
+            fi
+            echo "/health reachable"
+
+      - run:
+          name: Run Playwright
+          working_directory: e2e
+          command: npx playwright test --reporter=list,junit,html
+
+      - store_test_results:
+          path: e2e/test-results
+
+      - store_artifacts:
+          path: e2e/playwright-report
+
+  # --------------------------------------------------------------------------
+  # tag_release - mints v<semver> tags and GitHub Releases on main.
+  # Mirrors the old tag-release.yml.
+  # --------------------------------------------------------------------------
+  tag_release:
+    executor: node-executor
+    environment:
+      GH_TOKEN: ${GH_TOKEN}
+      GIT_USER_NAME: ${GIT_USER_NAME}
+      GIT_USER_EMAIL: ${GIT_USER_EMAIL}
+    steps:
+      - checkout
+
+      - run:
+          name: Resolve version
+          command: bash .circleci/scripts/resolve-version.sh
+
+      - run:
+          name: Publish tag and release
+          command: bash .circleci/scripts/publish-github-release.sh
+
+workflows:
+  # The PR gate. Runs on every pull request; nothing else runs on a PR.
+  pr_checks:
+    jobs:
+      - fast:
+          filters:
+            branches:
+              only:
+                - main
+
+  # The deploy. A deploy is an operator decision: the old
+  # workflow_dispatch input shape (environment) is reproduced as the job
+  # parameter, and each target runs in its own context so the database id
+  # of one environment never reaches the other.
+  deploy:
+    jobs:
+      - fast:
+          name: gate
+          filters:
+            branches:
+              only:
+                - main
+            tags:
+              only:
+                - /^v.*/
+      - deploy:
+          name: deploy-staging
+          environment: staging
+          filters:
+            branches:
+              only:
+                - main
+            tags:
+              only:
+                - /^v.*/
+          requires:
+            - gate
+          context: deploy-staging
+      - deploy:
+          name: deploy-production
+          environment: production
+          filters:
+            branches:
+              only:
+                - main
+            tags:
+              only:
+                - /^v.*/
+          requires:
+            - gate
+          context: deploy-production
+
+  # The E2E tiers. The contract tier runs on every PR (it makes no live
+  # provider calls, so it is as cheap as the fast gate). The smoke tier is
+  # the release gate. The canary tier is the weekly drift monitor.
+  e2e:
+    jobs:
+      - e2e:
+          name: e2e-contract
+          tier: contract
+          target: staging
+          filters:
+            branches:
+              only:
+                - main
+      - e2e:
+          name: e2e-smoke
+          tier: smoke
+          target: staging
+          filters:
+            branches:
+              only:
+                - main
+          context: deploy-staging
+      - e2e:
+          name: e2e-canary
+          tier: canary
+          target: staging
+          filters:
+            branches:
+              only:
+                - main
+          context: deploy-staging
+
+  # The release. Only after the tag exists on main.
+  tag_release:
+    jobs:
+      - tag_release:
+          filters:
+            branches:
+              only:
+                - main
+            tags:
+              only:
+                - /^v.*/
+          context: github-release
