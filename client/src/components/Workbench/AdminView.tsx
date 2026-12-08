@@ -69,6 +69,9 @@ export function AdminView() {
   // must not free the drawer that replaced it, or the operator could
   // send the same save twice.
   const savingSheetRef = useRef<SheetState>(null);
+  // Tokens a partial add batch already provisioned. A retry resumes after
+  // them instead of creating a second copy of every completed credential.
+  const completedBatchTokensRef = useRef<Set<string> | null>(null);
   const [gateError, setGateError] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -203,17 +206,25 @@ export function AdminView() {
         // entered them. A refusal stops the batch where it is: the
         // server's reason goes to the drawer, which stays open, and the
         // keys the server already took stay added.
+        const completedTokens =
+          completedBatchTokensRef.current ?? new Set<string>();
+        completedBatchTokensRef.current = completedTokens;
         const batchLabel = "key-" + Date.now();
-        for (let index = 0; index < values.apiTokens.length; index += 1) {
+        const pendingTokens = values.apiTokens
+          .map((apiToken, index) => ({ apiToken, index }))
+          .filter(({ apiToken }) => !completedTokens.has(apiToken));
+        for (const { apiToken, index } of pendingTokens) {
           await mutations.addKey.mutateAsync({
             providerId: family?.id ?? "",
             label: batchLabel + "-" + (index + 1),
-            apiToken: values.apiTokens[index],
+            apiToken,
             accountId: values.accountId,
             weight: values.weight,
             enabled: values.enabled,
           });
+          completedTokens.add(apiToken);
         }
+        completedBatchTokensRef.current = null;
       }
       // The panel error belongs to the panel, not to this drawer. A
       // late answer from a drawer the operator has already dismissed
@@ -393,10 +404,12 @@ export function AdminView() {
               pendingKeyIds={pendingKeyIds}
               onEdit={(key) => {
                 setSheetError(null);
+                completedBatchTokensRef.current = null;
                 setSheet({ mode: "edit", key });
               }}
               onRotate={(key) => {
                 setSheetError(null);
+                completedBatchTokensRef.current = null;
                 setSheet({ mode: "edit", key, entry: "rotate" });
               }}
               onDelete={(key) => {
@@ -435,6 +448,7 @@ export function AdminView() {
                 aria-label="Add new provider key"
                 onClick={() => {
                   setSheetError(null);
+                  completedBatchTokensRef.current = null;
                   setSheet({ mode: "add", key: null });
                 }}
               >
@@ -483,6 +497,7 @@ export function AdminView() {
           saving={savingSheet === sheet}
           error={sheetError}
           onClose={() => {
+            completedBatchTokensRef.current = null;
             setSheetError(null);
             setSheet(null);
           }}

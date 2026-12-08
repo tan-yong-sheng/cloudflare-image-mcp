@@ -112,6 +112,16 @@ export function KeySheet({
   // reads it through a ref instead of re-subscribing each time.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // Only a multi-token batch is unsafe to abandon: its later answers
+  // must not free a drawer that already moved on. A single add or an
+  // edit can still be dismissed while its request is in flight.
+  const closeBlocked = saving && parsedTokens.length > 1;
+  const closeBlockedRef = useRef(closeBlocked);
+  closeBlockedRef.current = closeBlocked;
+  const requestClose = (): void => {
+    if (closeBlockedRef.current) return;
+    onCloseRef.current();
+  };
 
   // Focus the first field the operator can actually fill. A rotate
   // entry is about the token, so it takes the focus even when an
@@ -133,7 +143,7 @@ export function KeySheet({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onCloseRef.current();
+        if (!closeBlockedRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -247,7 +257,7 @@ export function KeySheet({
       aria-labelledby="adminSheetTitle"
       onClick={(event) => {
         // The backdrop dismisses; a click inside the drawer does not.
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) requestClose();
       }}
     >
       <div
@@ -461,7 +471,7 @@ export function KeySheet({
             id="adminSheetCancel"
             type="button"
             className="btn btn-secondary text-sm py-1 px-3"
-            onClick={onClose}
+            onClick={requestClose}
           >
             Cancel
           </button>

@@ -1306,6 +1306,53 @@ describe("admin keys live test (#149)", () => {
     expect(payload["height"]).toBeUndefined();
   });
 
+  test("a hung provider probe times out instead of holding the request", async () => {
+    // Every pairing is a real inference, but one stalled provider must not
+    // hold the whole admin request open. The probe reports a timeout as a
+    // failed pairing and the remaining pairings still run.
+    vi.useFakeTimers();
+    try {
+      const rows = [await probeRow()];
+      let fetchCalls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => {
+          fetchCalls += 1;
+          return new Promise<Response>(() => {});
+        })
+      );
+      const pending = statusOf(
+        post("/api/admin/keys/test", { keyIds: [1], modelIds: [SCHNELL] }),
+        dbWithProbeRows(rows)
+      );
+      let settled = false;
+      void pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        }
+      );
+      for (let i = 0; i < 10; i += 1) {
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(settled).toBe(true);
+      const response = await pending;
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        results: LiveResult[];
+      };
+      expect(fetchCalls).toBe(1);
+      expect(body.results).toHaveLength(1);
+      expect(body.results[0].ok).toBe(false);
+      expect(body.results[0].error).toMatch(/timed out/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("dimension-carrying models take their registry minimums", async () => {
     const rows = [await probeRow()];
     const calls = stubProbeFetch();

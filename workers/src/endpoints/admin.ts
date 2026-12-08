@@ -695,6 +695,27 @@ function probePayload(model: ModelConfig): Record<string, unknown> {
   return ParamParser.buildPayload(params, model).payload;
 }
 
+/** A probe is one inference; it must not hold the admin request open. */
+const PROBE_TIMEOUT_MS = 15_000;
+
+/**
+ * Bound one probe's transport call. The underlying request is not
+ * cancellable through AITransport, so a timed-out probe reports failure
+ * while its provider call finishes in the background.
+ */
+function withProbeTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("provider probe timed out")),
+      PROBE_TIMEOUT_MS
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 /**
  * One minimal inference against one (key, model) pairing. A one-key pool
  * (weight 1, enabled) makes the weighted pick deterministic — the probe
@@ -730,7 +751,7 @@ async function runProbe(
       factories: TRANSPORT_FACTORIES,
       poolFor: (name) => (name === key.transport ? pool : undefined),
     });
-    await transport.run(model.id, probePayload(model), model);
+    await withProbeTimeout(transport.run(model.id, probePayload(model), model));
     return { ms: Date.now() - started };
   } catch (error) {
     return {
