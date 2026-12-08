@@ -570,11 +570,13 @@ export class ImageGeneratorService {
       );
     } catch (error) {
       if (error instanceof StorageError) {
-        // Log a sanitized reason; the caller gets a generic message so no
-        // storage detail (paths, bucket names) reaches the API.
+        // The reason is logged server-side only (operators need it); the
+        // caller gets a generic message so no storage detail reaches the
+        // API.
+        const cause = error.cause;
         console.error(
           `Image storage failed: ${
-            error.cause instanceof Error ? error.cause.name : "unknown error"
+            cause instanceof Error ? cause.message : String(cause ?? "unknown")
           }`
         );
         return {
