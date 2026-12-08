@@ -21,7 +21,7 @@ Two parts:
   references. Each one advertised a public contract nothing used.
   - `client/src/app/theme.tsx` — `Theme`.
   - `client/src/components/Playground/model-controls.ts` —
-    `SliderBounds`.
+    `SliderBounds`, `GenerationInput`.
   - `client/src/components/Workbench/ConfirmDialog.tsx` —
     `ConfirmDialogProps`.
   - `e2e/lib/target.ts` — `TestTarget`.
@@ -42,10 +42,23 @@ Two parts:
 ### Symbols deliberately left exported
 
 Five types stay exported on purpose: `TargetConfig` (e2e),
-`McpHandlerDeps`, `CallerKeySummary`, `FailureKind` and `SecretFinding`
-appear in the signature of an exported function, and the workers build
-emits declarations (`declaration: true`), so un-exporting them would
-break the declaration emit.
+`McpHandlerDeps`, `CallerKeySummary`, `FailureKind` and `SecretFinding`.
+They are the module's intended API surface: each one is named by an
+exported function's signature, so a caller of that function has to be able
+to name the type. They are kept exported as a deliberate API choice, not
+because the build would fail without it.
+
+Two of the five sit outside the workers declaration emit entirely:
+`TargetConfig` lives in the e2e package, whose `tsconfig.json` sets
+`"noEmit": true` and emits no declarations; `SecretFinding` lives in
+`workers/src/test-utils/`, which `workers/tsconfig.json` excludes from the
+shipped-code build (`"exclude": ["node_modules", "dist", "src/**/*.test.ts",
+"src/test-utils/**"]`). The other three (`McpHandlerDeps`,
+`CallerKeySummary`, `FailureKind`) are in the workers build, but TypeScript
+emits a private type into the module's `.d.ts` when it appears in an
+exported signature, so un-exporting them would not break the emit either.
+The audit verified this by un-exporting each of the five in turn and
+re-running the declaration emit: every case exited 0.
 
 ### Scope boundary
 
@@ -91,6 +104,28 @@ Triage: **no findings at blocker or should-fix severity**. Nothing needed a
 fix commit, so there was no thread to reply to and no bot thread was left
 unresolved.
 
+## Pass 3 — bot review of this record (PR #178)
+
+`cubic` and `coderabbit` reviewed this document and raised eight
+findings. All eight were real accuracy defects in the record, not in
+#177's diff, and all eight are fixed by the follow-up commit on this
+branch. The substantive ones:
+
+- The symbol inventory named 17 of the 18 and omitted `GenerationInput`.
+- The declaration rationale contradicted the audit: it said private types
+  in exported signatures are emitted without needing the export, and then
+  said un-exporting the five retained types would break the emit. The
+  retained exports are an API-surface choice; the build-break claim was
+  wrong, and the section above now says so, with the evidence.
+- The e2e failure breakdown did not add up: 49 + 14 + 7 = 70 against a
+  reported 72 failed. The breakdown is now measured, not remembered.
+- The e2e typecheck command was written as `cd e2e && tsc --noEmit`. That
+  does not work as written: `e2e/` has no TypeScript dependency of its own,
+  so a bare `tsc` resolves to a pnpm shim rather than the compiler. The
+  command now names the workers' compiler explicitly.
+- The CI note did not name the workflow/job pairs, so a skipped E2E job
+  could read as a skipped workflow.
+
 ## Verification
 
 All commands ran in the pass-4 worktree at `6eaa18b`, the pre-squash
@@ -98,9 +133,10 @@ commit of the same content.
 
 - `cd workers && npx tsc --noEmit` — clean. Typecheck gate; counts
   nothing.
-- `cd workers && npx tsc` — declaration emit succeeded (exit 0). This is
-  the gate that catches an over-eager un-export: a private type in an
-  exported signature breaks the emit.
+- `cd workers && npx tsc` — declaration emit succeeded (exit 0). This
+  validates that declaration generation still works; it is not the gate
+  that catches an over-eager un-export, because TypeScript emits a private
+  type into the `.d.ts` when it appears in an exported signature.
 - `cd workers && npx vitest run` — 37 files / 619 tests pass. Discovery
   scope is every `*.test.ts` under `workers/src` that vitest's default
   include picks up; the count moves when a test file is added, deleted or
@@ -108,15 +144,25 @@ commit of the same content.
 - `cd client && npx tsc --noEmit` — clean. Typecheck gate; counts nothing.
 - `cd client && npx vitest run` — 14 files / 169 tests pass, same
   discovery rule under `client/src`.
-- `cd e2e && tsc --noEmit` — clean. This is the gate that catches a
-  wrongly un-exported symbol: `e2e/` has no typescript of its own, so the
-  check runs the workers' installed `tsc` binary against the e2e project.
+- `cd e2e && ../workers/node_modules/.bin/tsc --noEmit` — clean. `e2e/`
+  has no TypeScript dependency of its own, so the check invokes the
+  workers' installed compiler explicitly against the e2e project. This is
+  the gate that catches a wrongly un-exported symbol.
 - `cd e2e && npx playwright test` — 72 failed / 2 skipped, identical to the
   same run on unmodified `origin/main`. The suite count changes with the
   spec files under `e2e/tests`; the 72/2 split is the no-target baseline,
-  not a pass. The failure profile, not the count, is the oracle: 49
-  `ENOTFOUND example.invalid` DNS failures, 14 missing
-  `ADMIN_API_KEY_E2E` markers, 7 `Received: undefined`.
+  not a pass. The failure profile, not the count, is the oracle. Measured
+  from the JSON reporter output, the 72 failures split as:
+  - 44 API-context DNS failures (`getaddrinfo ENOTFOUND example.invalid`).
+  - 16 browser navigation DNS failures (`ERR_NAME_NOT_RESOLVED at
+https://example.invalid/`).
+  - 7 missing `ADMIN_API_KEY_E2E` markers.
+  - 5 MCP SDK connection failures (`TypeError: fetch failed`) against the
+    same unreachable host.
+  - 2 skipped-for-missing-`API_KEY` MCP auth tests, which the reporter
+    records as `skipped` rather than `failed`.
+    The 2 skipped tests are the `skipped` half of the 72/2 split; the
+    72 failures are the 72 rows above counted without the two.
 - `npm run models:check` — up to date, 13 models.
 - `node scripts/check-agent-doc-paths.mjs` — 19 pointers, all resolving.
 - Prettier — clean on every file touched.
@@ -131,8 +177,14 @@ version. Revert is `git revert a11feb5`.
 
 ## Note on CI
 
-Both workflows ran on this PR. `Fast checks` and `E2E Gate Sentinel`
-passed. `Deploy staging (for E2E)` and `E2E Tests` skipped: they only
-execute for `prerelease/*`, `release/*` or the `e2e` label. So the
-executed checks are `Fast checks` and `E2E Gate Sentinel`, and the skipped
-ones are skipped by design rather than because this PR is documentation.
+Both workflows ran on this PR.
+
+- The `PR Checks` workflow's `Fast checks` job passed.
+- The `E2E Tests` workflow's `E2E Gate Sentinel` job passed, while its
+  `Deploy staging (for E2E)`, `E2E Tests` and `Cleanup Staging Worker`
+  jobs skipped: those jobs execute only for `prerelease/*`, `release/*` or
+  the `e2e` label.
+
+So the executed checks are the `PR Checks` / `Fast checks` pair and the
+`E2E Tests` / `E2E Gate Sentinel` pair. The skipped jobs were skipped by
+design, not because this PR is documentation.
