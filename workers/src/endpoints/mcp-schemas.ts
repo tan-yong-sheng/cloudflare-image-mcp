@@ -10,7 +10,7 @@
 
 import * as z from "zod";
 
-export const TaskTypeSchema = z.enum(["generations", "edits"]);
+const TaskTypeSchema = z.enum(["generations", "edits"]);
 
 const RunModelBaseShape = {
   taskType: TaskTypeSchema.describe(
@@ -48,7 +48,7 @@ const RunModelBaseShape = {
 };
 
 /** Shape for multi-model endpoints (/mcp, /mcp/smart): model_id required. */
-export const RunModelMultiShape = {
+const RunModelMultiShape = {
   ...RunModelBaseShape,
   model_id: z
     .string()
@@ -59,9 +59,9 @@ export const RunModelMultiShape = {
 };
 
 /** Shape for the single-model endpoint (/mcp/simple): model comes from ?model=. */
-export const RunModelSingleShape = RunModelBaseShape;
+const RunModelSingleShape = RunModelBaseShape;
 
-export const DescribeModelShape = {
+const DescribeModelShape = {
   model_id: z.string().describe("Exact model_id from list_models output."),
 };
 
