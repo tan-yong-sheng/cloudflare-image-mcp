@@ -151,22 +151,7 @@ export class OpenAIEndpoint {
             : error instanceof Error
               ? error.message
               : String(error);
-        return new Response(
-          JSON.stringify({
-            error: {
-              message,
-              type: "invalid_request_error",
-              code: null,
-            },
-          }),
-          {
-            status: 400,
-            headers: {
-              ...this.corsHeaders,
-              "Content-Type": "application/json",
-            },
-          }
-        );
+        return this.badRequest(message);
       }
       return this.errorResponse(error);
     }
