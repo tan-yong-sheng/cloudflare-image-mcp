@@ -81,7 +81,7 @@ export function getTier(env: NodeJS.ProcessEnv = process.env): {
  * Single env var for scripts/CI: E2E_TIER=smoke|canary|slow (unset =
  * contract). Maps onto the same tiers as the legacy E2E_* flags.
  */
-export function getTierFromName(name: string | undefined): {
+function getTierFromName(name: string | undefined): {
   name: TierName;
   spec: TierSpec;
 } {

@@ -31,7 +31,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
  * meant light. Here only those two count as a choice and anything else
  * follows the system, so a corrupted value cannot pin the theme.
  */
-export function resolveInitialTheme(): Theme {
+function resolveInitialTheme(): Theme {
   let stored: string | null = null;
   try {
     stored = window.localStorage.getItem(STORAGE_KEY);

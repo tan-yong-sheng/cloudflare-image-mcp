@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 /** migrations/ sits at the workers/ package root, beside src/. */
-export const MIGRATIONS_DIR = join(
+const MIGRATIONS_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../migrations"
 );

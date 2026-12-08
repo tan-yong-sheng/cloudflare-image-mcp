@@ -31,7 +31,6 @@ const timeout = parseInt(process.env.TEST_TIMEOUT || String(tier.timeout));
 console.log(`🎯 E2E Test Configuration:`);
 console.log(`   Target: ${targetConfig.name}`);
 console.log(`   Base URL: ${baseURL}`);
-console.log(`   Auth Required: ${targetConfig.requiresAuth}`);
 console.log(`   Auth Headers Present: ${Object.keys(authHeaders).length > 0}`);
 console.log(`   Tier: ${tierName} — ${tier.description}`);
 
