@@ -12,7 +12,7 @@ import {
 } from "../services/caller-crypto.js";
 import { getCallerKeyByVerifier } from "../services/caller-store.js";
 
-export interface AuthResult {
+interface AuthResult {
   authenticated: boolean;
   apiKey?: string;
   error?: string;

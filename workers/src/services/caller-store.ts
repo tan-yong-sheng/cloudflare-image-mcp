@@ -133,7 +133,7 @@ export async function listCallerKeys(db: AdminD1): Promise<CallerKeySummary[]> {
 }
 
 /** The key half of the create response — never the verifier, never the salt. */
-export interface CreatedCallerKey {
+interface CreatedCallerKey {
   key: {
     id: number;
     name: string;
@@ -157,7 +157,7 @@ export interface CreatedCallerKey {
   warning?: string;
 }
 
-export interface CreateCallerKeyInput {
+interface CreateCallerKeyInput {
   /** 1–120 characters; absent or blank defaults to "Key N". */
   name?: string;
   /**
@@ -356,7 +356,7 @@ export async function rotateCallerKey(
 }
 
 /** The mutation response shared by toggle/rename/delete. */
-export interface CallerKeyMutationResult {
+interface CallerKeyMutationResult {
   key: {
     id: number;
     name: string;
