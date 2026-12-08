@@ -291,6 +291,19 @@ export async function handleAdminHealth(
 }
 
 /**
+ * The caller-key pepper, derived per request and held in closure only:
+ * never stored, logged, or returned. Returns null when PROVIDER_DATA_KEY
+ * is unset; callers turn that into the same 500 the store errors use.
+ * One home for the dataKey check + derive pair the four caller-key
+ * handlers share.
+ */
+async function callerPepper(env: Env): Promise<Uint8Array | null> {
+  const dataKey = env.PROVIDER_DATA_KEY;
+  if (!dataKey) return null;
+  return deriveCallerPepper(dataKey);
+}
+
+/**
  * Route admin requests. The bearer gate already ran in index.ts; this
  * module owns the management-key gate and the method dispatch. That
  * bearer gate only exists when API_KEYS is set — the app-wide auth bypass
@@ -670,14 +683,12 @@ async function handleCreateCallerKey(
   } catch (error) {
     return storeError(error);
   }
-  const dataKey = env.PROVIDER_DATA_KEY;
-  if (!dataKey) {
+  const pepper = await callerPepper(env);
+  if (pepper === null) {
     return internalError("no sealing key configured");
   }
-  // The pepper is derived per request and held in closure only: it is
-  // never stored, logged, or returned. The store receives the verifier as
-  // a callback, the same seam the provider store's seal rides.
-  const pepper = await deriveCallerPepper(dataKey);
+  // The store receives the verifier as a callback, the same seam the
+  // provider store's seal rides.
   for (const field of ["name", "secret"] as const) {
     if (body[field] !== undefined && typeof body[field] !== "string") {
       return badRequest(`${field} must be a string`);
@@ -711,11 +722,10 @@ async function handleRotateCallerKey(
   store: AdminD1,
   keyId: number
 ): Promise<Response> {
-  const dataKey = env.PROVIDER_DATA_KEY;
-  if (!dataKey) {
+  const pepper = await callerPepper(env);
+  if (pepper === null) {
     return internalError("no sealing key configured");
   }
-  const pepper = await deriveCallerPepper(dataKey);
   try {
     const rotated = await rotateCallerKey(
       store,
@@ -780,11 +790,10 @@ async function handleToggleCallerKey(
   store: AdminD1,
   keyId: number
 ): Promise<Response> {
-  const dataKey = env.PROVIDER_DATA_KEY;
-  if (!dataKey) {
+  const pepper = await callerPepper(env);
+  if (pepper === null) {
     return internalError("no sealing key configured");
   }
-  const pepper = await deriveCallerPepper(dataKey);
   try {
     const result = await toggleCallerKey(
       store,
@@ -845,11 +854,10 @@ async function handleDeleteCallerKey(
   store: AdminD1,
   keyId: number
 ): Promise<Response> {
-  const dataKey = env.PROVIDER_DATA_KEY;
-  if (!dataKey) {
+  const pepper = await callerPepper(env);
+  if (pepper === null) {
     return internalError("no sealing key configured");
   }
-  const pepper = await deriveCallerPepper(dataKey);
   try {
     const result = await deleteCallerKey(
       store,
