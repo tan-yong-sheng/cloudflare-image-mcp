@@ -33,9 +33,12 @@ const WORKER_NAMES: Record<TestTarget, string> = {
  * Get target configuration based on environment.
  *
  * TEST_TARGET only ever selects a name; the base URL override is read
- * separately. An unknown value falls back to staging rather than
- * throwing: a typo in CI should not fail the whole run before the
- * first assertion.
+ * separately. An unset or unrecognized value falls back to staging,
+ * which is the pre-existing behavior (the old switch had the same
+ * default) - so nothing fails fast on a typo. The cost is that
+ * TEST_TARGET=prod selects the staging name whenever TEST_BASE_URL is
+ * unset and this module builds the URL, so a production run that relies
+ * on that construction must set TEST_TARGET exactly to "production".
  */
 export function getTargetConfig(): TargetConfig {
   const target = process.env.TEST_TARGET;
