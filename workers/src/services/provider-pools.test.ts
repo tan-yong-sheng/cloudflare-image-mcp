@@ -217,6 +217,34 @@ describe("model availability rule", () => {
     expect(isModelServable(authorLooksLikePool, pools)).toBe(false);
   });
 
+  test("a model whose only credential is cooling down is not servable", () => {
+    const pool = poolFor("k1");
+    const pools = new ProviderPools([
+      {
+        providerId: "cloudflare",
+        transport: "cloudflare-rest",
+        pool,
+      },
+    ]);
+    const model = {
+      id: "flux",
+      provider: "black-forest-labs",
+      inferenceProvider: "cloudflare-rest",
+    };
+
+    expect(isModelServable(model, pools)).toBe(true);
+
+    // A failure parks the only credential: nothing can be picked, so the
+    // model must not be advertised as servable.
+    pool.reportFailure("k1", Date.now(), 60_000);
+    expect(isModelServable(model, pools)).toBe(false);
+    expect(listServableModels([model], pools)).toEqual([]);
+
+    // Once the cooldown expires it is servable again.
+    pool.reportFailure("k1", Date.now() - 120_000, 60_000);
+    expect(isModelServable(model, pools)).toBe(true);
+  });
+
   test("lists the servable subset in input order", () => {
     const pools = new ProviderPools([
       {

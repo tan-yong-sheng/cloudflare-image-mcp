@@ -121,14 +121,18 @@ export interface ModelTransportRef {
 
 /**
  * True when the request path can serve this model right now: its transport
- * resolves a pool. Resolved by transport, not by the model's author — the
- * same predicate routing uses via `forTransport`.
+ * resolves a pool that can hand out a credential. Resolved by transport,
+ * not by the model's author - the same predicate routing uses via
+ * `forTransport`. A pool whose every credential sits in a failure
+ * cooldown is not servable: nothing can be picked right now, so the
+ * model must not be advertised.
  */
 export function isModelServable(
   model: ModelTransportRef,
   pools: ProviderPools
 ): boolean {
-  return pools.forTransport(model.inferenceProvider) !== undefined;
+  const pool = pools.forTransport(model.inferenceProvider);
+  return pool !== undefined && pool.hasServableKey();
 }
 
 /**

@@ -100,6 +100,18 @@ export class ProviderPool {
   }
 
   /**
+   * True when a credential can be handed out right now: enabled, positive
+   * weight, and not sitting in a failure cooldown. The same filter
+   * `pick` uses, without consuming a pick.
+   */
+  hasServableKey(now: number = Date.now()): boolean {
+    return this.keys.some(
+      (k) =>
+        k.enabled && k.weight > 0 && (this.cooledUntil.get(k.label) ?? 0) <= now
+    );
+  }
+
+  /**
    * Milliseconds until at least one enabled, positively-weighted key becomes
    * servable, or null when none are currently cooling down. Used by the
    * transport to surface an honest "retry later" message instead of a

@@ -63,9 +63,9 @@ management key that gates `/api/admin/*`.
 ## Servable
 
 A provider credential is servable when its envelope opens with the current data
-key, its row is enabled, and its weight is positive, so the pool can hand it
-out. A model is servable when the provider serving it has at least one
-servable credential.
+key, its row is enabled, its weight is positive, and it is not sitting in a
+failure cooldown, so the pool can hand it out. A model is servable when the
+provider serving it has at least one servable credential.
 
 _Avoid_: "configured". A provider row existing is not the same as a credential
 being servable, and collapsing the two is what made "No AI provider credentials
