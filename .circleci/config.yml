@@ -46,6 +46,19 @@ jobs:
           working_directory: client
           command: npm ci
 
+      # Cache the npm package store, not node_modules: `npm ci` deletes
+      # node_modules before installing, so a cached tree buys nothing while
+      # still costing restore and save time. The store is what npm actually
+      # reuses. Mirrors the `cache: "npm"` setup in the GitHub workflow.
+      #
+      # The save sits right after the installs, so a later test failure
+      # does not skip it: a failing PR still warms the cache for the next
+      # one.
+      - save_cache:
+          key: npm-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
+          paths:
+            - ~/.npm
+
       - run:
           name: Client type check
           working_directory: client
@@ -87,15 +100,6 @@ jobs:
               exit 1
             fi
             echo "✅ Version consistent: $PKG"
-
-      # Cache the npm package store, not node_modules: `npm ci` deletes
-      # node_modules before installing, so a cached tree buys nothing while
-      # still costing restore and save time. The store is what npm actually
-      # reuses. Mirrors the `cache: "npm"` setup in the GitHub workflow.
-      - save_cache:
-          key: npm-cache-v1-{{ checksum "workers/package-lock.json" }}-{{ checksum "client/package-lock.json" }}
-          paths:
-            - ~/.npm
 
 workflows:
   pr-checks:

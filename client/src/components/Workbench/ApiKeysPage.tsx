@@ -86,7 +86,15 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const renameKey = useRenameCallerKey(session, endRefusedSession);
   const deleteKey = useDeleteCallerKey(session, endRefusedSession);
 
-  const [panelError, setPanelError] = useState<string | null>(null);
+  // Two kinds of failure, two slots. A failed read and a failed mutation
+  // are different claims about the page: the read is about the list, the
+  // mutation is about the action the operator just took. Clearing one
+  // must not clear the other, or a recovered read would erase the reason
+  // a rotate failed.
+  const [readError, setReadError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const panelError = mutationError ?? readError;
+  const setPanelError = setMutationError;
   const handledError = useRef<unknown>(null);
   // Whether the panel is unlocked right now, read from an async
   // continuation that may outlive the render it started in (review M2:
@@ -126,8 +134,9 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
       handledError.current = null;
       // The list loaded, so the previous read's error is no longer true of
       // the page: a stale message would keep claiming a failure the server
-      // has since answered.
-      setPanelError(null);
+      // has since answered. The mutation error is untouched: it is about
+      // an action, not about the list.
+      setReadError(null);
       return;
     }
     if (handledError.current === callerKeys.error) return;
@@ -147,7 +156,7 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
       }
       return;
     }
-    setPanelError(failure instanceof Error ? failure.message : String(failure));
+    setReadError(failure instanceof Error ? failure.message : String(failure));
   }, [
     callerKeys.isError,
     callerKeys.error,

@@ -372,4 +372,90 @@ describe("the workbench's DOM contract", () => {
       });
     }
   });
+
+  it("keeps the closed drawer out of the tab order and moves focus into the open one", async () => {
+    // Below md the drawer is the only navigation, so it is a modal
+    // surface: closed, it must not be reachable by Tab; open, focus must
+    // move into it instead of staying on the button behind the scrim.
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await waitFor(() =>
+        expect(document.getElementById("adminRail")).not.toBeNull()
+      );
+
+      const nav = document.getElementById("adminNav");
+      expect(nav?.className).toContain("max-md:invisible");
+
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      // The drawer is a modal surface while it is open.
+      expect(nav?.getAttribute("role")).toBe("dialog");
+      expect(nav?.getAttribute("aria-modal")).toBe("true");
+      // Focus moved inside the drawer, not back on the header.
+      expect(nav?.contains(document.activeElement)).toBe(true);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it("closes the drawer on Escape without leaving the admin area", async () => {
+    // The workbench listens for Escape on the document and clears the
+    // hash, which would leave the admin area and lock the key. The
+    // drawer has to take the Escape first.
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      window.location.hash = "#admin";
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() =>
+        expect(document.getElementById("adminNav")?.className).toContain(
+          "max-md:invisible"
+        )
+      );
+      // Still in the admin area: the hash was not cleared.
+      expect(window.location.hash).toBe("#admin");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
 });

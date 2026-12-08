@@ -1,13 +1,15 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
-import { AdminKeyProvider } from "../../app/admin-key";
-import { AuthProvider } from "../../app/auth";
-import { ThemeProvider } from "../../app/theme";
 import { CALLER_KEYS_QUERY_FAMILY } from "../../api/admin";
-import { AdminShell } from "./AdminShell";
+import {
+  CALLER_KEYS,
+  HEALTH,
+  jsonResponse,
+  renderApiKeysPage,
+  stubApi,
+  unlock,
+} from "./CallerKeys.test-harness";
 
 /**
  * The API-keys page.
@@ -19,105 +21,6 @@ import { AdminShell } from "./AdminShell";
  * a disabled key is visible as disabled, and locking the page leaves
  * nothing of the list behind to read.
  */
-
-const HEALTH = {
-  providers: [
-    {
-      id: "cloudflare",
-      displayName: "Cloudflare Workers AI",
-      transport: "cloudflare-rest",
-    },
-  ],
-  keys: [],
-  exposure: [],
-  configVersion: 1,
-  hasServableCredential: false,
-  hasServableCredentialByProvider: { cloudflare: false },
-};
-
-const CALLER_KEYS = {
-  keys: [
-    {
-      id: 1,
-      name: "Laptop",
-      maskedKey: "sk-mgmt-…a1b2",
-      enabled: true,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
-    },
-    {
-      id: 2,
-      name: "CI",
-      maskedKey: "…c3d4",
-      enabled: false,
-      createdAt: 1_700_000_100,
-      updatedAt: 1_700_000_100,
-    },
-  ],
-};
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(body),
-  } as unknown as Response;
-}
-
-type Route = { path: string; method: string };
-
-function stubApi(
-  callerKeys: unknown = CALLER_KEYS,
-  callerKeysStatus: number | ((attempt: number) => number) = 200
-) {
-  const calls: Route[] = [];
-  let attempt = 0;
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = typeof input === "string" ? input : input.toString();
-      calls.push({ path, method: init?.method ?? "GET" });
-      if (path === "/api/admin/health") return jsonResponse(HEALTH);
-      if (path === "/api/admin/caller-keys") {
-        const status =
-          typeof callerKeysStatus === "function"
-            ? callerKeysStatus(attempt++)
-            : callerKeysStatus;
-        return jsonResponse(callerKeys, status);
-      }
-      if (path === "/api/internal/models") return jsonResponse([]);
-      return jsonResponse({});
-    }
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  return calls;
-}
-
-function renderApiKeysPage() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>
-        <AuthProvider>
-          <AdminKeyProvider>{children}</AdminKeyProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
-  const utils = render(<AdminShell route="admin-api-keys" />, { wrapper });
-  return { ...utils, client };
-}
-
-async function unlock(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(/Management Key/i), "management-key");
-  await user.click(screen.getByTestId("adminUnlock"));
-  await waitFor(() =>
-    expect(
-      document.getElementById("adminCallerKeys")?.children.length
-    ).toBeGreaterThan(0)
-  );
-}
 
 describe("the API-keys page", () => {
   beforeEach(() => {

@@ -1,77 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminKey } from "../../app/admin-key";
-import type { Route } from "../../app/hash-route";
 import { LogoutButton, ThemeToggleButton } from "../AppHeader";
 import { AdminView } from "./AdminView";
 import { ApiKeysPage } from "./ApiKeysPage";
 import { adminRefusal, gateErrorFor } from "./admin-gate";
 import { UnlockGate } from "./UnlockGate";
-
-type AdminRoute = Extract<Route, "admin" | "admin-api-keys">;
-
-/** One administrative space. A new space is one entry here. */
-interface AdminSpace {
-  route: AdminRoute;
-  label: string;
-  icon: string;
-  hash: string;
-  badge?: number;
-}
-
-/** A navigation group that contains related spaces. */
-interface AdminNavGroup {
-  name: string;
-  icon: string;
-  spaces: AdminSpace[];
-}
-
-/**
- * The navigation groups for the admin sidebar.
- *
- * Groups are ordered by workflow: Generate (model configuration),
- * Manage (keys and operations), Configure (settings and deployment).
- * Group headers are not rendered; only the space items are shown.
- */
-const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
-  {
-    name: "Generate",
-    icon: "fa-wand-magic-sparkles",
-    spaces: [
-      {
-        route: "admin",
-        label: "Provider credentials",
-        icon: "fa-server",
-        hash: "#admin",
-      },
-    ],
-  },
-  {
-    name: "Manage",
-    icon: "fa-sliders",
-    spaces: [
-      {
-        route: "admin-api-keys",
-        label: "API keys",
-        icon: "fa-key",
-        hash: "#admin/api-keys",
-        badge: 0, // Dynamic count can be added later
-      },
-    ],
-  },
-  {
-    name: "Configure",
-    icon: "fa-gear",
-    spaces: [
-      // Future: settings, deployment, etc.
-    ],
-  },
-];
-
-/** The heading each space owns, focused when the space opens. */
-const CONTENT_HEADINGS: Record<AdminRoute, string> = {
-  admin: "adminViewTitle",
-  "admin-api-keys": "apiKeysTitle",
-};
+import { useModalDrawer } from "./use-modal-drawer";
+import {
+  ADMIN_NAV_GROUPS,
+  CONTENT_HEADINGS,
+  type AdminRoute,
+} from "./admin-nav";
 
 /**
  * The administrative area.
@@ -108,6 +47,12 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     return false;
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // The drawer and the button that opens it. The drawer is a modal
+  // surface below `md`: focus moves into it when it opens, Tab stays
+  // inside it while it is open, and it goes back to the button that
+  // opened it when it closes.
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const unlocked = adminKey !== null;
 
@@ -154,6 +99,11 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     setGateError(null);
   }, [lock]);
 
+  // Close the drawer. The hook hands focus back to the button that
+  // opened it: the drawer is modal below `md`, so focus must not stay on
+  // a link that has just left the screen.
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
+
   // Moving between spaces must not leave focus on the nav item; the
   // operator's next Tab should start from the screen they just opened.
   // A heading inside the locked panel is skipped: focusing an element in
@@ -165,12 +115,21 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     setMobileMenuOpen(false);
   }, [route, unlocked]);
 
-  // Close mobile drawer on Escape key, and toggle sidebar on Ctrl+B / Cmd+B
+  // The drawer is a modal surface below `md`: focus moves into it, Tab
+  // wraps inside it, Escape closes it. Above `md` the rail is ordinary
+  // navigation, so none of this applies.
+  useModalDrawer({
+    open: mobileMenuOpen,
+    drawerRef,
+    returnFocusRef: menuButtonRef,
+    onClose: closeMobileMenu,
+  });
+
+  // Toggle the sidebar on Ctrl+B / Cmd+B. Escape belongs to the drawer
+  // hook, which runs in the capture phase and stops it before the
+  // workbench's document listener can clear the hash.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && mobileMenuOpen) {
-        setMobileMenuOpen(false);
-      }
       if ((e.metaKey || e.ctrlKey) && (e.key === "b" || e.key === "B")) {
         e.preventDefault();
         toggleSidebar();
@@ -178,7 +137,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileMenuOpen, toggleSidebar]);
+  }, [toggleSidebar]);
 
   return (
     <div
@@ -190,14 +149,18 @@ export function AdminShell({ route }: { route: AdminRoute }) {
         <div
           className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden transition-opacity"
           aria-hidden="true"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={closeMobileMenu}
         />
       )}
 
       {/* Full-height Collapsible Sidebar / Mobile Drawer */}
       <nav
         id="adminNav"
+        ref={drawerRef}
         aria-label="Administration"
+        role={mobileMenuOpen ? "dialog" : undefined}
+        aria-modal={mobileMenuOpen ? true : undefined}
+        tabIndex={-1}
         className={`fixed md:sticky top-0 bottom-0 left-0 h-screen flex flex-col flex-shrink-0 border-r border-border bg-[var(--card-bg)] transition-all duration-300 z-50 ${
           mobileMenuOpen
             ? "translate-x-0 shadow-2xl"
@@ -272,7 +235,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
           <button
             type="button"
             className="md:hidden flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-lg text-text-light hover:text-text hover:bg-[var(--secondary)] transition-colors"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={closeMobileMenu}
             aria-label="Close menu"
           >
             <i className="fa-solid fa-xmark text-lg" />
@@ -416,6 +379,7 @@ export function AdminShell({ route }: { route: AdminRoute }) {
             {/* Mobile Hamburger Trigger */}
             <button
               type="button"
+              ref={menuButtonRef}
               className="md:hidden flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-lg text-text hover:bg-[var(--secondary)] transition-colors border border-border"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
