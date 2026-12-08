@@ -108,8 +108,11 @@ export function renderApiKeysPage() {
   return { ...utils, client };
 }
 
-export async function unlock(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(/Management Key/i), "management-key");
+export async function unlock(
+  user: ReturnType<typeof userEvent.setup>,
+  key = "management-key"
+) {
+  await user.type(screen.getByLabelText(/Management Key/i), key);
   await user.click(screen.getByTestId("adminUnlock"));
   await waitFor(() =>
     expect(

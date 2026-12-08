@@ -547,6 +547,49 @@ describe("rotating a caller key (#127)", () => {
     // A failed rotate produced no plaintext, so there is no banner.
     expect(document.getElementById("callerKeyCreated")).toBeNull();
   });
+
+  it("drops an in-flight rotate failure across a session boundary", async () => {
+    let finishRotate!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && path.includes("/rotate")) {
+        return new Promise<Response>((resolve) => {
+          finishRotate = resolve;
+        });
+      }
+      if (path === "/api/admin/caller-keys") {
+        return Promise.resolve(jsonResponse(CALLER_KEYS));
+      }
+      if (path === "/api/admin/health") {
+        return Promise.resolve(jsonResponse(HEALTH));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderApiKeysPage();
+    await unlock(user);
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-1") as HTMLElement
+    );
+    await user.click(
+      document.getElementById("callerKeyConfirmOk") as HTMLElement
+    );
+
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await unlock(user, "replacement-management-key");
+
+    finishRotate(
+      jsonResponse({ error: { message: "old session rotate failed" } }, 500)
+    );
+
+    await waitFor(() => expect(screen.getByText("Laptop")).toBeTruthy());
+    expect(
+      document.getElementById("apiKeysError")?.textContent ?? ""
+    ).not.toContain("old session rotate failed");
+    expect(document.getElementById("callerKeyCreated")).toBeNull();
+  });
 });
 
 describe("caller-key row mutations (#128)", () => {

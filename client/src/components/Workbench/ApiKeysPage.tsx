@@ -106,9 +106,16 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   // pass the guard and put the plaintext back after the teardown
   // (review round 2).
   const unlockedRef = useRef(false);
+  const sessionIdRef = useRef(session.sessionId);
+  sessionIdRef.current = session.sessionId;
   useEffect(() => {
     unlockedRef.current = adminKey !== null;
   }, [adminKey]);
+  const isCurrentSession = useCallback(
+    (sessionId: number) =>
+      unlockedRef.current && sessionIdRef.current === sessionId,
+    []
+  );
 
   // Locking ends the session from anywhere - the rail's lock button, the
   // sign-out, or a key the server refused - and the one-shot secret goes
@@ -224,10 +231,11 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
               created={created}
               onDismiss={() => setCreated(null)}
               onSubmit={async (values) => {
+                const requestSessionId = session.sessionId;
                 const result = await createKey.mutateAsync(values);
                 // The session may have ended while the request was open: a
                 // locked panel must not receive the plaintext (review M2).
-                if (!unlockedRef.current) return;
+                if (!isCurrentSession(requestSessionId)) return;
                 setCreated({
                   kind: "created",
                   name: result.key.name,
@@ -255,28 +263,35 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
                 setRotating(key);
               }}
               onToggle={(key, _enabled) => {
+                const requestSessionId = session.sessionId;
                 setPanelError(null);
                 toggleKey.mutate(
                   { keyId: key.id },
                   {
                     onSuccess: (result) => {
+                      if (!isCurrentSession(requestSessionId)) return;
                       if (result.warning) setNotice(result.warning);
                     },
-                    onError: (cause) =>
+                    onError: (cause) => {
+                      if (!isCurrentSession(requestSessionId)) return;
                       setPanelError(
                         cause instanceof Error ? cause.message : String(cause)
-                      ),
+                      );
+                    },
                   }
                 );
               }}
               onRenameSubmit={async (key, name) => {
+                const requestSessionId = session.sessionId;
                 setPanelError(null);
                 try {
                   await renameKey.mutateAsync({ keyId: key.id, name });
                 } catch (cause) {
-                  setPanelError(
-                    cause instanceof Error ? cause.message : String(cause)
-                  );
+                  if (isCurrentSession(requestSessionId)) {
+                    setPanelError(
+                      cause instanceof Error ? cause.message : String(cause)
+                    );
+                  }
                   throw cause;
                 }
               }}
@@ -312,15 +327,19 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return;
+          const requestSessionId = session.sessionId;
           try {
             const result = await deleteKey.mutateAsync({ keyId: deleting.id });
+            if (!isCurrentSession(requestSessionId)) return;
             if (result.warning) setNotice(result.warning);
             setDeleting(null);
           } catch (cause) {
-            setPanelError(
-              cause instanceof Error ? cause.message : String(cause)
-            );
-            setDeleting(null);
+            if (isCurrentSession(requestSessionId)) {
+              setPanelError(
+                cause instanceof Error ? cause.message : String(cause)
+              );
+              setDeleting(null);
+            }
           }
         }}
       />
@@ -340,10 +359,11 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
         onCancel={() => setRotating(null)}
         onConfirm={async () => {
           if (!rotating) return;
+          const requestSessionId = session.sessionId;
           try {
             const result = await rotateKey.mutateAsync({ keyId: rotating.id });
             setRotating(null);
-            if (!unlockedRef.current) return;
+            if (!isCurrentSession(requestSessionId)) return;
             setCreated({
               kind: "rotated",
               name: result.key.name,
@@ -351,10 +371,12 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
               ...(result.warning ? { warning: result.warning } : {}),
             });
           } catch (cause) {
-            setPanelError(
-              cause instanceof Error ? cause.message : String(cause)
-            );
-            setRotating(null);
+            if (isCurrentSession(requestSessionId)) {
+              setPanelError(
+                cause instanceof Error ? cause.message : String(cause)
+              );
+              setRotating(null);
+            }
           }
         }}
       />
