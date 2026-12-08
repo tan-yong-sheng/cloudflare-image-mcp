@@ -83,17 +83,39 @@ export class ProviderPools {
       // Cooldown-aware, the same predicate isModelServable applies: a key
       // parked on a failure cooldown cannot serve right now, so health must
       // not report it as servable while requests are rejected (Cubic #163).
-      out[e.providerId] = e.pool.hasServableKey();
+      //
+      // Asked of the pool dispatch uses. When several providers share a
+      // transport, dispatch records failures on the merged pool, so the
+      // per-provider pool never sees the cooldown: asking it directly would
+      // report a provider ready while every request for it is rejected.
+      const routing = this.forTransport(e.transport) ?? e.pool;
+      out[e.providerId] = e.pool
+        .labels()
+        .some((label) => routing.isLabelServable(label));
     }
     return out;
   }
 
   /**
-   * Any provider servable at all — the frontend's single global warning
-   * reads this until the UI goes per-provider (ADR-001).
+   * Any provider servable right now — the frontend's single global warning
+   * reads this until the UI goes per-provider (ADR-001). Cooldown-aware,
+   * and read from the routing pools, like `readiness`.
    */
   hasAnyServable(): boolean {
-    return this.entries.some((e) => e.pool.hasServableKey());
+    return Object.values(this.readiness()).some(Boolean);
+  }
+
+  /**
+   * Any provider holding a credential at all, cooldown aside.
+   *
+   * This is the snapshot-cache's guard, not a health signal: it asks
+   * "does the current snapshot still hold credentials?", so a pool whose
+   * every key is cooling down must still count as holding them. Using the
+   * cooldown-aware predicate here would skip the wrong-data-key guard
+   * exactly when a reload is most dangerous.
+   */
+  hasAnyConfigured(): boolean {
+    return this.entries.some((e) => e.pool.entries().length > 0);
   }
 
   /**

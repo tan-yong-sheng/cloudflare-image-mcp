@@ -99,6 +99,42 @@ describe("provider pools", () => {
     expect(pools.readiness()).toEqual({ "cf-a": true, "cf-b": true });
   });
 
+  test("readiness reads the cooldown from the pool dispatch uses", () => {
+    // Two providers share a transport, so dispatch picks from the merged
+    // pool and parks the failed key there. The per-provider pool never
+    // sees that cooldown, so readiness asked of it would report both
+    // providers ready while every request is rejected.
+    const pools = new ProviderPools([
+      { providerId: "cf-a", transport: "cloudflare-rest", pool: poolFor("k1") },
+      { providerId: "cf-b", transport: "cloudflare-rest", pool: poolFor("k2") },
+    ]);
+
+    const merged = pools.forTransport("cloudflare-rest")!;
+    merged.reportFailure("k1", Date.now(), 60_000);
+
+    // cf-a's only key is parked: it cannot serve right now.
+    expect(pools.readiness()).toEqual({ "cf-a": false, "cf-b": true });
+    expect(pools.hasAnyServable()).toBe(true);
+
+    merged.reportFailure("k2", Date.now(), 60_000);
+    expect(pools.readiness()).toEqual({ "cf-a": false, "cf-b": false });
+    expect(pools.hasAnyServable()).toBe(false);
+  });
+
+  test("hasAnyConfigured ignores cooldowns: the cache guard asks about credentials", () => {
+    // The snapshot cache uses this to decide whether the cached snapshot
+    // still holds credentials. A pool whose every key is cooling down
+    // still holds them, so the wrong-data-key guard must not be skipped.
+    const pool = poolFor("k1");
+    const pools = new ProviderPools([
+      { providerId: "cloudflare", transport: "cloudflare-rest", pool },
+    ]);
+
+    pool.reportFailure("k1", Date.now(), 60_000);
+    expect(pools.hasAnyServable()).toBe(false);
+    expect(pools.hasAnyConfigured()).toBe(true);
+  });
+
   test("a transport naming only parked providers is not routable", () => {
     const parked = new ProviderPool(
       [
