@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type Theme = "light" | "dark";
+type Theme = "light" | "dark";
 
 /** The legacy page stored the operator's choice under this key. */
 const STORAGE_KEY = "theme";

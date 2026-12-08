@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export interface ConfirmDialogProps {
+interface ConfirmDialogProps {
   /** Null hides the dialog. */
   open: {
     /** The row the dialog is about — named in title and message. */

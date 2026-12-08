@@ -16,9 +16,9 @@
  * - slow: everything incl. skipped manifests (dispatch escape hatch).
  */
 
-export type TierName = "contract" | "smoke" | "canary" | "slow";
+type TierName = "contract" | "smoke" | "canary" | "slow";
 
-export interface TierSpec {
+interface TierSpec {
   /** Playwright grepInvert: undefined means "exclude nothing". */
   grepInvert: RegExp | undefined;
   /** Per-test timeout budget in ms. */

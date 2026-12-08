@@ -13,7 +13,7 @@ import { getApiKey, getAuthHeaders } from "./auth.js";
 // the key source cannot drift between them.
 export { getApiKey, getAuthHeaders };
 
-export type TestTarget = "staging" | "production";
+type TestTarget = "staging" | "production";
 
 export interface TargetConfig {
   name: TestTarget;

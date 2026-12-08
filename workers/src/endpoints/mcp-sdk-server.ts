@@ -46,7 +46,7 @@ export interface McpHandlerDeps {
 /**
  * Build an SDK McpServer for one request.
  */
-export function buildMcpServer(deps: McpHandlerDeps): McpServer {
+function buildMcpServer(deps: McpHandlerDeps): McpServer {
   const generator = new ImageGeneratorService(deps.env, {
     pools: deps.pools,
     exposureOverlay: deps.exposureOverlay,
