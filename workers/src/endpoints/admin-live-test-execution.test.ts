@@ -8,8 +8,7 @@
 // unstubbed calls, so a forgotten stub fails loudly instead of reading as a
 // probe failure. The route contract lives in admin-live-test.test.ts.
 
-import { beforeEach, describe, expect, test, vi } from "vitest";
-import { resetPoolCache } from "../services/pool-cache.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { MODEL_CONFIGS, isModelExposed } from "../config/models.js";
 import {
   AGNES,
@@ -25,11 +24,41 @@ import {
   type LiveResult,
 } from "./admin-live-test-harness.js";
 
+/** A provider that never answers, recording the abort signal each request
+ * carried. `reached` resolves on the first request, so a test can await the
+ * real event loop instead of counting fake-timer hops: the credential
+ * decrypt needs a real turn, and a hop budget cut the wait short on slower
+ * runners - the still-running probe then leaked into the next test. */
+function stubHungFetch() {
+  const signals: (AbortSignal | null | undefined)[] = [];
+  let markReached: () => void = () => {};
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_input: unknown, init?: RequestInit) => {
+      signals.push(init?.signal);
+      markReached();
+      return new Promise<Response>(() => {});
+    })
+  );
+  return { signals, reached };
+}
+
 describe("admin keys live test (#149) probe", () => {
-  // Each test boot-loads its own pools: a timed-out probe parks its key in
-  // the isolate cache, and without this reset a later test would inherit
-  // that cooldown and find no servable credential.
-  beforeEach(() => resetPoolCache());
+  // A test that fails before its probe settles leaves the request in flight.
+  // Hand the next test a throwing fetch - the same guard no-network.ts
+  // installs - so the stray request cannot write into its recorder and turn
+  // one failure into two confusing ones.
+  afterEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        throw new Error(`Unstubbed fetch in contract test: ${String(input)}`);
+      })
+    );
+  });
 
   test("one pairing runs a minimal inference with the opened credential", async () => {
     const rows = [await probeRow()];
@@ -65,14 +94,7 @@ describe("admin keys live test (#149) probe", () => {
     vi.useFakeTimers();
     try {
       const rows = [await probeRow()];
-      let fetchCalls = 0;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(() => {
-          fetchCalls += 1;
-          return new Promise<Response>(() => {});
-        })
-      );
+      const { signals, reached } = stubHungFetch();
       const pending = statusOf(
         post("/api/admin/keys/test", { keyIds: [1], modelIds: [SCHNELL] }),
         dbWithProbeRows(rows)
@@ -86,13 +108,10 @@ describe("admin keys live test (#149) probe", () => {
           settled = true;
         }
       );
-      // Wait for the request to reach the provider fetch (which means the
-      // probe timeout is armed), then advance in small steps so the timeout
-      // fires regardless of how many microtask hops the admin handler takes.
-      for (let i = 0; i < 100 && fetchCalls === 0; i += 1) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
-      expect(fetchCalls).toBe(1);
+      // Wait for the probe to reach the provider (which means its timeout
+      // is armed), then advance fake time until the timeout fires.
+      await reached;
+      expect(signals).toHaveLength(1);
       for (let i = 0; i < 200 && !settled; i += 1) {
         await vi.advanceTimersByTimeAsync(100);
       }
@@ -102,7 +121,7 @@ describe("admin keys live test (#149) probe", () => {
       const body = (await response.json()) as {
         results: LiveResult[];
       };
-      expect(fetchCalls).toBe(1);
+      expect(signals).toHaveLength(1);
       expect(body.results).toHaveLength(1);
       expect(body.results[0].ok).toBe(false);
       expect(body.results[0].error).toMatch(/timed out/i);
@@ -119,14 +138,7 @@ describe("admin keys live test (#149) probe", () => {
     vi.useFakeTimers();
     try {
       const rows = [await probeRow()];
-      const signals: (AbortSignal | null | undefined)[] = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn((_input: unknown, init?: RequestInit) => {
-          signals.push(init?.signal);
-          return new Promise<Response>(() => {});
-        })
-      );
+      const { signals, reached } = stubHungFetch();
       const pending = statusOf(
         post("/api/admin/keys/test", { keyIds: [1], modelIds: [SCHNELL] }),
         dbWithProbeRows(rows)
@@ -135,13 +147,8 @@ describe("admin keys live test (#149) probe", () => {
       void pending.then((resolved) => {
         response = resolved;
       });
-      // Let the request reach the provider fetch, then let the probe
-      // timeout fire. Advancing in small steps keeps the test independent
-      // of how many microtask hops the admin handler takes before it arms
-      // the timeout.
-      for (let i = 0; i < 100 && signals.length === 0; i += 1) {
-        await vi.advanceTimersByTimeAsync(0);
-      }
+      // Let the request reach the provider, then let the probe timeout fire.
+      await reached;
       expect(signals).toHaveLength(1);
       for (let i = 0; i < 200 && response === undefined; i += 1) {
         await vi.advanceTimersByTimeAsync(100);
