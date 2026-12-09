@@ -40,7 +40,7 @@ interface ApiKeysPageProps {
  */
 export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const session = useAdminSession();
-  const { adminKey, isCurrentSession, lock } = useAdminKey();
+  const { adminKey, isCurrentSession, isLiveSession, lock } = useAdminKey();
   const { logout } = useAuth();
 
   // Every piece of one-shot secret material this page holds. Teardown
@@ -82,10 +82,10 @@ export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   // sign out the operator who unlocked since (review thread on #139).
   const refuseIfCurrent = useCallback(
     (_failure: unknown, requestSessionId: number) => {
-      if (!isCurrentSession(requestSessionId)) return;
+      if (!isLiveSession(requestSessionId)) return;
       endRefusedSession();
     },
-    [endRefusedSession, isCurrentSession]
+    [endRefusedSession, isLiveSession]
   );
   const createKey = useCreateCallerKey(session, refuseIfCurrent);
   const rotateKey = useRotateCallerKey(session, refuseIfCurrent);

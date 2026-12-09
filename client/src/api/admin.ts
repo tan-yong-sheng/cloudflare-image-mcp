@@ -468,7 +468,7 @@ export function useAdminMutations(
    * a refused session whichever request hit it, and only the caller
    * knows what ending the session means outside this screen.
    */
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: (failure: AdminApiError, requestSessionId: number) => void
 ) {
   const queryClient = useQueryClient();
   const healthKey = healthQueryKey(session.sessionId);
@@ -485,7 +485,11 @@ export function useAdminMutations(
   // Every key change goes out through this one call, so a refused
   // session is reported the same way whatever the request was, and no
   // mutation can forget to report it.
-  const send = async (path: string, options: ApiOptions): Promise<void> => {
+  const send = async (
+    path: string,
+    options: ApiOptions,
+    requestSessionId: number
+  ): Promise<void> => {
     const result = await apiFetch(path, {
       ...options,
       adminKey: session.adminKey,
@@ -493,14 +497,19 @@ export function useAdminMutations(
     });
     if (result.ok) return;
     const failure = toError(result);
-    if (failure.status === 401) onRefused?.(failure);
+    if (failure.status === 401) onRefused?.(failure, requestSessionId);
     throw failure;
   };
 
   const addKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "add"],
     mutationFn: async (variables: AddKeyVariables) => {
-      await send(ADMIN_KEYS_PATH, { method: "POST", body: variables });
+      const requestSessionId = session.sessionId;
+      await send(
+        ADMIN_KEYS_PATH,
+        { method: "POST", body: variables },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -508,16 +517,18 @@ export function useAdminMutations(
   const updateKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "update"],
     mutationFn: async (variables: UpdateKeyVariables) => {
+      const requestSessionId = session.sessionId;
       const body: Record<string, unknown> = {
         accountId: variables.accountId,
         weight: variables.weight,
         enabled: variables.enabled,
       };
       if (variables.apiToken) body.apiToken = variables.apiToken;
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}`, {
-        method: "PATCH",
-        body,
-      });
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}`,
+        { method: "PATCH", body },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -525,9 +536,12 @@ export function useAdminMutations(
   const deleteKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "delete"],
     mutationFn: async (variables: { keyId: number }) => {
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}/delete`, {
-        method: "POST",
-      });
+      const requestSessionId = session.sessionId;
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}/delete`,
+        { method: "POST" },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -535,10 +549,12 @@ export function useAdminMutations(
   const toggleKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "toggle"],
     mutationFn: async (variables: ToggleKeyVariables) => {
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}`, {
-        method: "PATCH",
-        body: { enabled: variables.enabled },
-      });
+      const requestSessionId = session.sessionId;
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}`,
+        { method: "PATCH", body: { enabled: variables.enabled } },
+        requestSessionId
+      );
     },
     // The switch shows the operator's choice immediately, and the cache
     // is corrected from the server's answer. A second toggle while the

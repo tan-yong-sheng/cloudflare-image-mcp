@@ -1,12 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type ReactNode } from "react";
-import { AdminKeyProvider } from "../../app/admin-key";
-import { AuthProvider, useAuth, SESSION_EXPIRED_MESSAGE } from "../../app/auth";
-import { ThemeProvider } from "../../app/theme";
-import { AdminShell } from "./AdminShell";
+import { SESSION_EXPIRED_MESSAGE } from "../../app/auth";
+import {
+  HEALTH,
+  jsonResponse,
+  renderWorkbench,
+  stubApi,
+  unlock,
+} from "./AdminView.test-harness";
 
 /**
  * The workbench.
@@ -17,132 +19,11 @@ import { AdminShell } from "./AdminShell";
  * the management key never reaches a storage backend.
  */
 
-const HEALTH = {
-  providers: [
-    {
-      id: "cloudflare",
-      displayName: "Cloudflare Workers AI",
-      transport: "cloudflare-rest",
-    },
-    {
-      id: "agnes",
-      displayName: "Agnes",
-      transport: "openai-compat",
-    },
-  ],
-  keys: [
-    {
-      id: 1,
-      providerId: "cloudflare",
-      label: "key-1",
-      weight: 1,
-      enabled: true,
-      activeVersion: 3,
-      accountId: "023e105f4ecef8ad9ca31a8372d0c353",
-      maskedKey: "sk-yt****fa12",
-    },
-    {
-      id: 2,
-      providerId: "agnes",
-      label: "key-2",
-      weight: 2,
-      enabled: false,
-      activeVersion: 1,
-      accountId: null,
-      maskedKey: "ag-****c3d4",
-    },
-  ],
-  exposure: [],
-  configVersion: 1,
-  hasServableCredential: true,
-  hasServableCredentialByProvider: { cloudflare: true, agnes: false },
-};
-
-function jsonResponse(ok: boolean, body: unknown, status = 200): Response {
-  return {
-    ok,
-    status,
-    text: async () => JSON.stringify(body),
-  } as unknown as Response;
-}
-
-type Route = { path: string; body: unknown; method: string };
-
-function stubApi(overrides: (route: Route) => Response | null = () => null) {
-  const calls: Route[] = [];
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = typeof input === "string" ? input : input.toString();
-      const method = init?.method ?? "GET";
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      const route = { path, body, method };
-      calls.push(route);
-      const override = overrides(route);
-      if (override) return override;
-      if (path === "/api/admin/health") return jsonResponse(true, HEALTH);
-      if (path === "/api/internal/models") return jsonResponse(true, []);
-      return jsonResponse(true, {});
-    }
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  return calls;
-}
-
-/**
- * Reports why the session ended. The workbench is torn down with the
- * session, so a reason left on the workbench would never be read.
- */
-function SessionProbe({
-  onReason,
-}: {
-  onReason: (reason: string | null) => void;
-}) {
-  const { endedReason } = useAuth();
-  useEffect(() => {
-    onReason(endedReason);
-  }, [endedReason, onReason]);
-  return null;
-}
-
-function renderWorkbench() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const session = { endedReason: null as string | null };
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>
-        <AuthProvider>
-          <AdminKeyProvider>
-            <SessionProbe
-              onReason={(reason) => {
-                session.endedReason = reason;
-              }}
-            />
-            {children}
-          </AdminKeyProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
-  const utils = render(<AdminShell route="admin" />, { wrapper });
-  return { ...utils, client, session };
-}
-
-async function unlock(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(/Management Key/i), "management-key");
-  await user.click(screen.getByRole("button", { name: /Unlock/i }));
-  await waitFor(() =>
-    expect(document.getElementById("adminFamilyName")?.textContent).toContain(
-      "Cloudflare Workers AI"
-    )
-  );
-}
-
 describe("the provider credentials workbench", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
+    window.sessionStorage.setItem("api_key", "bearer-key");
     window.location.hash = "#admin";
   });
 

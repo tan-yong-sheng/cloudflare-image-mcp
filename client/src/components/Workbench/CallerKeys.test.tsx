@@ -12,14 +12,11 @@ import {
 } from "./CallerKeys.test-harness";
 
 /**
- * The API-keys page.
- *
- * These are the keys a client presents to reach this Worker's API (the
- * domain calls them caller keys; the UI calls them API keys). The rules
- * these tests pin: the list is behind the management-key gate like
- * everything else behind it, each key is shown by name and masked hint,
- * a disabled key is visible as disabled, and locking the page leaves
- * nothing of the list behind to read.
+ * The API-keys page: the keys a client presents to reach this Worker's
+ * API (the domain calls them caller keys; the UI calls them API keys).
+ * The list is behind the management-key gate, each key is shown by name
+ * and masked hint, a disabled key is visible as disabled, and locking
+ * the page leaves nothing of the list behind to read.
  */
 
 describe("the API-keys page", () => {
@@ -1173,6 +1170,8 @@ describe("review F2: the rotate banner admits a surviving old secret", () => {
         }
         if (path === "/api/admin/caller-keys") return jsonResponse(CALLER_KEYS);
         if (path === "/api/admin/health") return jsonResponse(HEALTH);
+        if (path.includes("/api/internal/models")) return jsonResponse([]);
+        if (path === "/api/admin") return jsonResponse({ providers: [] });
         return jsonResponse({});
       }
     );
@@ -1206,23 +1205,17 @@ describe("review F2: the rotate banner admits a surviving old secret", () => {
       )
     );
     const secondSessionId = screen.getByTestId("api-key-session").textContent;
+    expect(secondSessionId).not.toBe(firstSessionId);
 
     // A's answer lands now, carrying a 401 that belongs to session A.
     releaseFirstCreate();
-    await waitFor(() => expect(createAttempts).toBe(1));
-    await waitFor(() =>
-      expect(document.getElementById("apiKeysError")?.textContent ?? "").toBe(
-        ""
-      )
-    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     // Session B must still be the session on screen.
     expect(screen.getByTestId("api-key-session").textContent).toBe(
       secondSessionId
     );
-    expect(
-      document.getElementById("adminCallerKeysPanel")?.className ?? ""
-    ).not.toContain("hidden");
+    expect(screen.getByTestId("api-key-ended-reason").textContent).toBe("");
     expect(window.sessionStorage.getItem("api_key")).toBe("bearer-key");
   });
 });

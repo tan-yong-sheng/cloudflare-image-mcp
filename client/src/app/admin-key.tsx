@@ -37,11 +37,13 @@ interface AdminKeyContextValue {
   /** The management key, or null while the panel is locked. */
   adminKey: string | null;
   /**
-   * Identifies the current unlock session. It changes when a session
-   * starts or ends so late async callbacks cannot update a newer session.
+   * Identifies the current unlock session. It changes on unlock so late
+   * callbacks cannot update a newer session.
    */
   sessionId: number;
   isCurrentSession: (sessionId: number) => boolean;
+  /** True while the unlock session id still matches, including while locked. */
+  isLiveSession: (sessionId: number) => boolean;
   unlock: (key: string) => void;
   lock: () => void;
 }
@@ -63,6 +65,10 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
       keyRef.current !== null && sessionIdRef.current === candidate,
     []
   );
+  const isLiveSession = useCallback(
+    (candidate: number) => sessionIdRef.current === candidate,
+    []
+  );
 
   const unlock = useCallback(
     (key: string) => {
@@ -75,7 +81,6 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
 
   const lock = useCallback(() => {
     keyRef.current = null;
-    advanceSession();
     setAdminKey(null);
     // The credential metadata the panel fetched goes with the key: a
     // locked panel must leave nothing behind to read. The caller-key list
@@ -92,8 +97,15 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ adminKey, sessionId, isCurrentSession, unlock, lock }),
-    [adminKey, sessionId, isCurrentSession, unlock, lock]
+    () => ({
+      adminKey,
+      sessionId,
+      isCurrentSession,
+      isLiveSession,
+      unlock,
+      lock,
+    }),
+    [adminKey, sessionId, isCurrentSession, isLiveSession, unlock, lock]
   );
 
   return (

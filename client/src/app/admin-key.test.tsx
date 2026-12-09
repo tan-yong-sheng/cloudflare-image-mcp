@@ -47,7 +47,7 @@ describe("admin key session validity", () => {
     expect(screen.getByTestId("session-valid").textContent).toBe("false");
   });
 
-  it("advances the session ID when the panel is locked and unlocked", () => {
+  it("advances the session ID when the panel is unlocked again after locking", () => {
     const client = new QueryClient();
     render(
       <QueryClientProvider client={client}>
@@ -64,6 +64,7 @@ describe("admin key session validity", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lock and check" }));
     expect(screen.getByTestId("valid-at-lock").textContent).toBe("false");
     expect(screen.getByTestId("session-valid").textContent).toBe("false");
+    expect(screen.getByTestId("session-id").textContent).toBe(firstSessionId);
 
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
     expect(screen.getByTestId("session-valid").textContent).toBe("true");
