@@ -74,20 +74,27 @@ export function LiveTestCard({
     ? keyId
     : "";
 
+  // Same rule on the model side: a selection the registry no longer
+  // offers reads as unchosen, so a stale id can never reach the probe.
+  const effectiveModelId = models.some((model) => model.id === modelId)
+    ? modelId
+    : "";
+
   // The concrete side must be chosen before a run can fire; the wildcard
   // side is supplied by the scope itself.
-  const ready = scope === "key" ? effectiveKeyId !== "" : modelId !== "";
+  const ready =
+    scope === "key" ? effectiveKeyId !== "" : effectiveModelId !== "";
 
   const run = () => {
     if (scope === "key" && effectiveKeyId !== "") {
       onRun({ keyIds: [Number(effectiveKeyId)], modelIds: ["*"] });
       return;
     }
-    if (scope === "model" && modelId !== "") {
+    if (scope === "model" && effectiveModelId !== "") {
       // The select only offers registry ids, so this is never "*".
       onRun({
         keyIds: ["*"],
-        modelIds: [modelId as ConcreteModelId],
+        modelIds: [effectiveModelId as ConcreteModelId],
       });
     }
   };
@@ -152,7 +159,7 @@ export function LiveTestCard({
           id="adminOpsTestModelSelect"
           aria-label="Model to test"
           className="w-full text-sm"
-          value={modelId}
+          value={effectiveModelId}
           disabled={scope !== "model" || running}
           onChange={(event) => setModelId(event.target.value)}
         >

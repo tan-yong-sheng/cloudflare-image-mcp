@@ -351,7 +351,11 @@ export class OpenAITransport implements AITransport {
     let json: any;
     try {
       json = await response.json();
-    } catch {
+    } catch (error) {
+      // An abort mid-parse is a cancel, not an invalid-JSON failure.
+      if (options?.signal?.aborted) {
+        throw error;
+      }
       throw new OpenAITransportError(
         `Agnes API returned invalid JSON [credential: ${credentialTag}]`,
         "retry"

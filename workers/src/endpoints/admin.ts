@@ -61,6 +61,7 @@ import {
   type CredentialReadiness,
   type ProbeKeyRow,
 } from "../services/admin-store.js";
+import { extractImageResult } from "../services/image-generator.js";
 import { ParamParser } from "../services/param-parser.js";
 import { ProviderPool } from "../services/provider-pool.js";
 import {
@@ -842,11 +843,18 @@ async function runProbe(
       factories: TRANSPORT_FACTORIES,
       poolFor: (name) => (name === key.transport ? pool : undefined),
     });
-    await withProbeTimeout((signal) =>
+    const result = await withProbeTimeout((signal) =>
       transport.run(model.id, probePayload(model), model, undefined, {
         signal,
       })
     );
+    // A resolved call is not a pass by itself: the transport returns the
+    // raw provider payload, and a 200 carrying no image is a failure the
+    // pairing must record, the same way a real generation would.
+    const extracted = await extractImageResult(result);
+    if (!extracted) {
+      throw new Error("model response contained no image data");
+    }
     return { ms: Date.now() - started };
   } catch (error) {
     return {

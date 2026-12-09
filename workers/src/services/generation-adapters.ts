@@ -286,6 +286,10 @@ export class RestAITransport implements AITransport {
       try {
         json = await response.json();
       } catch (error) {
+        // An abort mid-parse is a cancel, not an unparseable-JSON failure.
+        if (options?.signal?.aborted) {
+          throw error;
+        }
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(
           `Cloudflare AI API returned unparseable JSON [credential: ${credentialTag}]: ${this.scrubSecrets(detail)}`

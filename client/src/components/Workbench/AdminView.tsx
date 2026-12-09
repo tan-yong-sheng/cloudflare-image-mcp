@@ -32,6 +32,15 @@ type SheetState = {
  * the operator unlocks it. Nothing behind the gate is requested before
  * that: the health route is only read once a key is in hand.
  */
+type TokenBatch = {
+  tokens: Set<string>;
+  label: string;
+  accountId: string;
+  weight: number;
+  enabled: boolean;
+  addedLabels: string[];
+};
+
 export function AdminView() {
   const session = useAdminSession();
   const { adminKey, unlock, lock } = useAdminKey();
@@ -71,7 +80,12 @@ export function AdminView() {
   const savingSheetRef = useRef<SheetState>(null);
   // Tokens a partial add batch already provisioned. A retry resumes after
   // them instead of creating a second copy of every completed credential.
-  const completedBatchTokensRef = useRef<Set<string> | null>(null);
+  // One in-flight token batch: the tokens already taken, the label and
+  // shared settings its first submit fixed, and the labels it created.
+  // A retry after a lost response reuses all of it, so the store's label
+  // uniqueness rejects a second copy instead of duplicating the key, and
+  // every token in the batch keeps one weight/account/enabled set.
+  const completedBatchRef = useRef<TokenBatch | null>(null);
   const [gateError, setGateError] = useState<string | null>(null);
   const [panelError, setPanelError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -203,35 +217,75 @@ export function AdminView() {
             ...(values.apiToken ? { apiToken: values.apiToken } : {}),
           });
         }
+      } else if (values.apiTokens.length === 1) {
+        // A single add has no batch to resume: it never touches the batch
+        // ref, so its completion cannot wipe a newer drawer's progress.
+        await mutations.addKey.mutateAsync({
+          providerId: family?.id ?? "",
+          label: "key-" + Date.now() + "-1",
+          apiToken: values.apiTokens[0],
+          accountId: values.accountId,
+          weight: values.weight,
+          enabled: values.enabled,
+        });
       } else {
         // One sequential add per pasted token, in the order the operator
         // entered them. A refusal stops the batch where it is: the
         // server's reason goes to the drawer, which stays open, and the
         // keys the server already took stay added.
-        const completedTokens =
-          completedBatchTokensRef.current ?? new Set<string>();
-        completedBatchTokensRef.current = completedTokens;
-        const batchTokens = completedTokens;
-        const batchLabel = "key-" + Date.now();
-        const pendingTokens = values.apiTokens
-          .map((apiToken, index) => ({ apiToken, index }))
-          .filter(({ apiToken }) => !completedTokens.has(apiToken));
-        for (const { apiToken, index } of pendingTokens) {
-          await mutations.addKey.mutateAsync({
-            providerId: family?.id ?? "",
-            label: batchLabel + "-" + (index + 1),
-            apiToken,
+        const batch =
+          completedBatchRef.current ??
+          ({
+            tokens: new Set<string>(),
+            label: "key-" + Date.now(),
             accountId: values.accountId,
             weight: values.weight,
             enabled: values.enabled,
-          });
-          completedTokens.add(apiToken);
+            addedLabels: [] as string[],
+          } satisfies TokenBatch);
+        completedBatchRef.current = batch;
+        const pendingTokens = values.apiTokens
+          .map((apiToken, index) => ({ apiToken, index }))
+          .filter(({ apiToken }) => !batch.tokens.has(apiToken));
+        try {
+          for (const { apiToken, index } of pendingTokens) {
+            const label = batch.label + "-" + (index + 1);
+            await mutations.addKey.mutateAsync({
+              providerId: family?.id ?? "",
+              label,
+              apiToken,
+              accountId: batch.accountId,
+              weight: batch.weight,
+              enabled: batch.enabled,
+            });
+            batch.tokens.add(apiToken);
+            batch.addedLabels.push(label);
+          }
+        } catch (cause) {
+          // Name what the server already took, so the operator can trim
+          // the retry list instead of orphaning those keys silently.
+          if (batch.addedLabels.length > 0) {
+            const shown = batch.addedLabels.slice(0, 5).join(", ");
+            const rest =
+              batch.addedLabels.length > 5
+                ? " and " + (batch.addedLabels.length - 5) + " more"
+                : "";
+            const base = cause instanceof Error ? cause.message : String(cause);
+            throw new Error(
+              base +
+                " Already added: " +
+                shown +
+                rest +
+                ". They stay provisioned; remove those tokens from the list to retry the rest."
+            );
+          }
+          throw cause;
         }
         // Only this batch may clear the tracking: a newer batch may have
         // taken the ref over while this one was still saving, and wiping
         // it would make its retry resend tokens the server already has.
-        if (completedBatchTokensRef.current === batchTokens) {
-          completedBatchTokensRef.current = null;
+        if (completedBatchRef.current === batch) {
+          completedBatchRef.current = null;
         }
       }
       // The panel error belongs to the panel, not to this drawer. A
@@ -416,12 +470,12 @@ export function AdminView() {
               pendingKeyIds={pendingKeyIds}
               onEdit={(key) => {
                 setSheetError(null);
-                completedBatchTokensRef.current = null;
+                completedBatchRef.current = null;
                 setSheet({ mode: "edit", key });
               }}
               onRotate={(key) => {
                 setSheetError(null);
-                completedBatchTokensRef.current = null;
+                completedBatchRef.current = null;
                 setSheet({ mode: "edit", key, entry: "rotate" });
               }}
               onDelete={(key) => {
@@ -460,7 +514,7 @@ export function AdminView() {
                 aria-label="Add new provider key"
                 onClick={() => {
                   setSheetError(null);
-                  completedBatchTokensRef.current = null;
+                  completedBatchRef.current = null;
                   setSheet({ mode: "add", key: null });
                 }}
               >
@@ -508,8 +562,11 @@ export function AdminView() {
           entry={sheet.entry}
           saving={savingSheet === sheet}
           error={sheetError}
+          // A started batch keeps the settings its first submit fixed;
+          // the fields lock so a retry cannot split the batch.
+          batchLocked={completedBatchRef.current !== null}
           onClose={() => {
-            completedBatchTokensRef.current = null;
+            completedBatchRef.current = null;
             setSheetError(null);
             setSheet(null);
           }}

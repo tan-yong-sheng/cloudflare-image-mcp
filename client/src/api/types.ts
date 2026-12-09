@@ -135,12 +135,6 @@ export interface KeyTestResponse {
 }
 
 /**
- * The body of one live-test run. The two permitted scopes are the only
- * representable shapes — one concrete key against every model, or every
- * key against one concrete model — so the all-keys × all-models body the
- * endpoint refuses cannot be constructed, let alone sent.
- */
-/**
  * A model id that is not the wildcard. The wildcard belongs to the other
  * side of a run, so a model id of "*" here would build the all-keys x
  * all-models body the endpoint refuses with HTTP 400.
@@ -150,6 +144,12 @@ export type ConcreteModelId = string & {
   readonly [concreteModelIdBrand]: "model";
 };
 
+/**
+ * The body of one live-test run. The two permitted scopes are the only
+ * representable shapes — one concrete key against every model, or every
+ * key against one concrete model — so the all-keys × all-models body the
+ * endpoint refuses cannot be constructed, let alone sent.
+ */
 export type RunKeyTestRequest =
   | { readonly keyIds: readonly [number]; readonly modelIds: readonly ["*"] }
   | {

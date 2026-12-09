@@ -90,6 +90,18 @@ describe("admin keys live test (#149) probe", () => {
     expect(payload["height"]).toBeUndefined();
   });
 
+  test("a provider answer with no image fails the pairing", async () => {
+    // A 200 carrying no image data is not a pass: the transport returns the
+    // raw provider payload, so the probe must validate it like a real
+    // generation does.
+    const rows = [await probeRow()];
+    stubProbeFetch(200, JSON.stringify({ result: {} }));
+    const results = await resultsOf({ keyIds: [1], modelIds: [SCHNELL] }, rows);
+    expect(results).toHaveLength(1);
+    expect(results[0].ok).toBe(false);
+    expect(results[0].error).toMatch(/no image/i);
+  });
+
   test("a hung provider probe times out and the remaining pairings still run", async () => {
     // Every pairing is a real inference, but one stalled provider must not
     // hold the whole admin request open: the probe reports a timeout as a
@@ -137,8 +149,10 @@ describe("admin keys live test (#149) probe", () => {
       );
       // Wait for the probe to reach the provider (which means its timeout
       // is armed), then advance fake time until the timeout fires and the
-      // second pairing completes.
-      await reached;
+      // second pairing completes. If the probe settles first (a validation
+      // or dispatch failure), the test fails on the reached/pending race
+      // instead of hanging on an event that never comes.
+      await Promise.race([reached, pending]);
       for (let i = 0; i < 400 && !settled; i += 1) {
         await vi.advanceTimersByTimeAsync(100);
       }
@@ -178,7 +192,10 @@ describe("admin keys live test (#149) probe", () => {
         response = resolved;
       });
       // Let the request reach the provider, then let the probe timeout fire.
-      await reached;
+      // If the probe settles first (a validation or dispatch failure), the
+      // race rejects on pending instead of hanging on an event that never
+      // comes.
+      await Promise.race([reached, pending]);
       expect(signals).toHaveLength(1);
       for (let i = 0; i < 200 && response === undefined; i += 1) {
         await vi.advanceTimersByTimeAsync(100);
@@ -250,10 +267,11 @@ describe("admin keys live test (#149) probe", () => {
     expect((payload["mask"] as string).length).toBeGreaterThan(0);
   });
 
-  test("Agnes models probe at their smallest declared size, not the width floor", async () => {
-    // agnes-image-2.0-flash uses the exact size strategy: the probe must
-    // send the smallest declared supported size. The width/height floor
-    // (512) is below every declared tier and the provider rejects it.
+  test("Agnes models probe at their first declared size, not the width floor", async () => {
+    // agnes-image-2.0-flash uses the exact size strategy: the probe sends
+    // supportedSizes[0], the first declared tier, which is also its
+    // smallest. The width/height floor (512) is below every declared tier
+    // and the provider rejects it.
     // The OpenAI-compat transport expects the images-API response shape,
     // not the Cloudflare REST envelope.
     const rows = [await probeRow({ transport: "openai-compat" })];

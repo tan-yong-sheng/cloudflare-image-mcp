@@ -36,6 +36,12 @@ interface KeySheetProps {
   saving: boolean;
   /** The error the server answered with, if any. */
   error: string | null;
+  /**
+   * A token batch already started: its account, weight and enabled state
+   * were fixed by the first submit, so the fields lock until the drawer
+   * is closed. Retrying with changed settings would split the batch.
+   */
+  batchLocked?: boolean;
 }
 
 /** The shortest token worth accepting as a pasted credential. */
@@ -77,6 +83,7 @@ export function KeySheet({
   onSave,
   saving,
   error,
+  batchLocked = false,
 }: KeySheetProps) {
   const isEdit = mode === "edit" && editingKey !== null;
   const needsAccountId = provider?.transport === "cloudflare-rest";
@@ -328,6 +335,12 @@ export function KeySheet({
               autoCapitalize="off"
               spellCheck={false}
               value={accountId}
+              disabled={batchLocked}
+              title={
+                batchLocked
+                  ? "Fixed by the batch's first submit — close the drawer to change it."
+                  : undefined
+              }
               onChange={(event) => setAccountId(event.target.value)}
             />
             <p className="text-xs text-muted mt-1">
@@ -452,6 +465,12 @@ export function KeySheet({
                 step={1}
                 placeholder="1"
                 value={weight}
+                disabled={batchLocked}
+                title={
+                  batchLocked
+                    ? "Fixed by the batch's first submit — close the drawer to change it."
+                    : undefined
+                }
                 onChange={(event) => setWeight(event.target.value)}
               />
             </div>
@@ -461,6 +480,12 @@ export function KeySheet({
                 id="adminSheetEnabled"
                 style={{ width: "auto" }}
                 checked={enabled}
+                disabled={batchLocked}
+                title={
+                  batchLocked
+                    ? "Fixed by the batch's first submit — close the drawer to change it."
+                    : undefined
+                }
                 onChange={(event) => setEnabled(event.target.checked)}
               />
               Enabled{" "}

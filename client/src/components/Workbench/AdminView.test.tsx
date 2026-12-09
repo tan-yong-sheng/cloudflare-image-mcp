@@ -2097,6 +2097,16 @@ describe("bulk token onboarding in the add drawer", () => {
     expect(
       calls.filter((call) => call.path === "/api/admin/keys")
     ).toHaveLength(2);
+    // The error names what the server already took, so the operator can
+    // trim the retry list instead of orphaning those keys silently.
+    expect(document.getElementById("adminSheetError")?.textContent).toMatch(
+      /Already added: key-\d+-1/
+    );
+    // The batch's shared settings locked at its first submit: a retry
+    // cannot split the batch across different weights or accounts.
+    expect(screen.getByLabelText(/Cloudflare account ID/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Scheduling weight/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Enabled/i)).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add key" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Add key" })).toBeInTheDocument();
   });
@@ -2176,6 +2186,15 @@ describe("bulk token onboarding in the add drawer", () => {
     const adds = calls.filter((call) => call.path === "/api/admin/keys");
     expect(adds[2]?.body).toMatchObject({ apiToken: "tok-retry-bb" });
     expect(adds[3]?.body).toMatchObject({ apiToken: "tok-retry-cc" });
+    // The retried tokens kept the labels their first attempt used: the
+    // batch's label is fixed at its first submit, so a lost response
+    // cannot provision the same token twice under a fresh label.
+    expect(adds[2]?.body).toMatchObject({
+      label: (adds[1]?.body as { label?: string } | undefined)?.label,
+    });
+    expect((adds[3]?.body as { label?: string } | undefined)?.label).toMatch(
+      /^key-\d+-3$/
+    );
     expect(
       adds.filter(
         (call) =>
