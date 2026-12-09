@@ -59,7 +59,7 @@ describe("the API-keys page session boundary", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const user = userEvent.setup();
-    renderApiKeysPage({ prefix: "caller-session" });
+    const { client } = renderApiKeysPage({ prefix: "caller-session" });
     await unlock(user);
     const firstSessionId = screen.getByTestId(
       "caller-session-session"
@@ -93,7 +93,7 @@ describe("the API-keys page session boundary", () => {
     expect(secondSessionId).not.toBe(firstSessionId);
 
     releaseCreate();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => expect(client.isMutating()).toBe(0));
 
     expect(screen.getByTestId("caller-session-ended-reason").textContent).toBe(
       ""
