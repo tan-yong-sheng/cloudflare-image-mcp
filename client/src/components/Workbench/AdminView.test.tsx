@@ -2375,6 +2375,118 @@ describe("bulk token onboarding in the add drawer", () => {
     );
   });
 
+  it("labels a token named like an Object.prototype key correctly", async () => {
+    // "toString" is a valid 8-char token, but a plain-object label map
+    // would return the inherited function instead of a label — the add
+    // must still carry a real label string.
+    const calls = stubApi();
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(screen.getByLabelText(/Cloudflare account ID/i), "acct-9");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "toString\ntok-proto-bb"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(2)
+    );
+    const adds = calls.filter((call) => call.path === "/api/admin/keys");
+    expect(adds[0]?.body).toMatchObject({
+      apiToken: "toString",
+      label: expect.stringMatching(/^key-\d+-1$/),
+    });
+  });
+
+  it("starts a fresh batch when the provider family changes mid-batch", async () => {
+    // A tracked batch belongs to the family that created it. Locking keeps
+    // the ref alive, so after switching families a resubmit must not skip
+    // tokens the old family already added nor provision under the wrong
+    // provider id.
+    let addsSeen = 0;
+    const calls = stubApi((route) => {
+      if (route.path === "/api/admin/keys" && route.method === "POST") {
+        addsSeen += 1;
+        if (addsSeen === 2) {
+          return jsonResponse(
+            false,
+            { error: { message: "label already exists" } },
+            409
+          );
+        }
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(screen.getByLabelText(/Cloudflare account ID/i), "acct-9");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-fam-aa\ntok-fam-bb"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(2)
+    );
+
+    // Lock drops the drawer but keeps the batch ref; unlocking and
+    // switching family must not resume the cloudflare batch under agnes.
+    await user.click(
+      screen.getByRole("button", { name: /Lock provider credentials/i })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("Unlock Provider Administration")
+      ).toBeInTheDocument()
+    );
+    await unlock(user);
+    await user.click(screen.getByRole("button", { name: /Agnes/ }));
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-fam-aa\ntok-fam-bb\ntok-fam-cc"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    // The fresh batch provisions all three under agnes: the old family's
+    // added tokens must not suppress adds in the new family's keyspace.
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(5)
+    );
+    const adds = calls.filter((call) => call.path === "/api/admin/keys");
+    expect(adds[2]?.body).toMatchObject({
+      providerId: "agnes",
+      apiToken: "tok-fam-aa",
+    });
+    expect(adds[4]?.body).toMatchObject({
+      providerId: "agnes",
+      apiToken: "tok-fam-cc",
+    });
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).toBeNull()
+    );
+  });
+
   it("does not dismiss the drawer while a batch save is in flight", async () => {
     // Escape and the backdrop share the drawer's close path. A save that
     // is still provisioning tokens must not be abandoned halfway: the

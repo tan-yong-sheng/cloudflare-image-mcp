@@ -28,13 +28,19 @@ type SheetState = {
 type TokenBatch = {
   tokens: Set<string>;
   label: string;
+  /** The provider family the batch provisions under; a retry under a
+   * different family must start fresh — its added tokens say nothing
+   * about the new family's keyspace. */
+  providerId: string;
   accountId: string;
   weight: number;
   enabled: boolean;
   addedLabels: string[];
   /** Label per token value, so a retry keeps a token's label even when
-   * already-added tokens leave the list and the rest shift position. */
-  tokenLabels: Record<string, string>;
+   * already-added tokens leave the list and the rest shift position.
+   * A Map, not a record: a pasted token like "toString" must not hit an
+   * inherited Object.prototype key. */
+  tokenLabels: Map<string, string>;
   /** Next label suffix; monotonic so no two tokens share a label. */
   labelSeq: number;
   inFlight?: boolean;
@@ -242,18 +248,27 @@ export function AdminView() {
         // entered them. A refusal stops the batch where it is: the
         // server's reason goes to the drawer, which stays open, and the
         // keys the server already took stay added.
-        const batch =
-          completedBatchRef.current ??
-          ({
-            tokens: new Set<string>(),
-            label: "key-" + Date.now(),
-            accountId: values.accountId,
-            weight: values.weight,
-            enabled: values.enabled,
-            addedLabels: [] as string[],
-            tokenLabels: {} as Record<string, string>,
-            labelSeq: 0,
-          } satisfies TokenBatch);
+        const providerId = family?.id ?? "";
+        let batch = completedBatchRef.current;
+        if (batch && batch.providerId !== providerId) {
+          // The tracked batch belongs to another provider family: its
+          // added tokens say nothing about this family's keyspace, so it
+          // cannot resume here — drop it and start fresh under the
+          // current family.
+          completedBatchRef.current = null;
+          batch = null;
+        }
+        batch ??= {
+          tokens: new Set<string>(),
+          label: "key-" + Date.now(),
+          providerId,
+          accountId: values.accountId,
+          weight: values.weight,
+          enabled: values.enabled,
+          addedLabels: [] as string[],
+          tokenLabels: new Map<string, string>(),
+          labelSeq: 0,
+        } satisfies TokenBatch;
         // A batch already in flight owns the ref; a second submit would
         // interleave its adds with the first one's and corrupt the
         // addedLabels bookkeeping. The drawer disables its own submit
@@ -282,10 +297,11 @@ export function AdminView() {
             // Labels key on the token itself, not its position: trimming
             // already-added tokens out of the retry list must not shift a
             // remaining token onto a label the server already took.
-            const label =
-              batch.tokenLabels[apiToken] ??
-              (batch.tokenLabels[apiToken] =
-                batch.label + "-" + ++batch.labelSeq);
+            let label = batch.tokenLabels.get(apiToken);
+            if (label === undefined) {
+              label = batch.label + "-" + ++batch.labelSeq;
+              batch.tokenLabels.set(apiToken, label);
+            }
             await mutations.addKey.mutateAsync({
               providerId: family?.id ?? "",
               label,
