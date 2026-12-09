@@ -17,7 +17,7 @@ import {
   env,
   post,
   statusOf,
-} from "./admin-live-test-harness.js";
+} from "../test-utils/admin-live-test-harness.js";
 
 describe("admin keys live test (#149) contract", () => {
   // Each test boot-loads its own pools: a timed-out probe parks its key in

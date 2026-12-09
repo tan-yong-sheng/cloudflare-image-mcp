@@ -15,3 +15,16 @@ if (!window.matchMedia) {
     dispatchEvent: vi.fn(),
   }));
 }
+
+// jsdom's CSS.supports answers false for -webkit-text-security, which the
+// KeySheet batch textarea consults to decide whether the eye toggle can
+// mask. Answer like Chromium so the contract tests exercise the masked
+// path a real browser takes; a test that needs the Firefox path stubs
+// CSS.supports itself.
+const supports = window.CSS?.supports?.bind(window.CSS);
+if (window.CSS) {
+  window.CSS.supports = (property: string, value?: string): boolean => {
+    if (property === "-webkit-text-security") return true;
+    return supports ? supports(property, value ?? "") : false;
+  };
+}

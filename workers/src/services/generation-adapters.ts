@@ -163,6 +163,12 @@ export class RestAITransport implements AITransport {
           options
         );
       } catch (error) {
+        // A cancelled request (caller abort, probe timeout) is not a
+        // credential failure: parking the key would punish a healthy one,
+        // and the next credential would start a call nobody waits for.
+        if (options?.signal?.aborted) {
+          throw error;
+        }
         lastError = error;
         pool.reportFailure(pick.label, Date.now());
         console.warn(

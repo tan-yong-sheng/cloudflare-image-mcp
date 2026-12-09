@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useModels } from "../../api/models";
 import type { AdminProvider, ModelConfig } from "../../api/types";
 
@@ -100,6 +100,12 @@ export function ModelFilterCard({
   // The Working chip only participates once a run has produced results;
   // with no data it is pressed nowhere and filters nothing.
   const hasWorkingData = workingModels !== undefined && workingModels.size > 0;
+  // A run that has not landed yet (or a cleared result set) starts
+  // unfiltered: the chip's pressed state must not survive its own
+  // disabled state into the next run.
+  useEffect(() => {
+    if (!hasWorkingData) setWorkingOnly(false);
+  }, [hasWorkingData]);
   const workingActive = workingOnly && hasWorkingData;
 
   const visible = models.filter((model) => {

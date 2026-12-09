@@ -94,7 +94,7 @@ export function OperationsRail({
       <OperationsCard
         id="adminOpsCardHistory"
         title="Liveness history"
-        placeholder="Backfills once the test endpoint lands."
+        placeholder="No liveness history recorded yet."
       >
         {history}
       </OperationsCard>

@@ -276,9 +276,14 @@ textarea:focus {
 }
 
 /* Masks a multi-line credential field the way type="password" masks a
-   single-line one (Blink/WebKit; the eye button is the reveal). */
-.token-masked {
-  -webkit-text-security: disc;
+   single-line one (Blink/WebKit; the eye button is the reveal). Firefox
+   has no equivalent, so the class is only applied where it works — the
+   component checks CSS.supports first and leaves the field plain text
+   there rather than presenting it as hidden. */
+@supports (-webkit-text-security: disc) {
+  .token-masked {
+    -webkit-text-security: disc;
+  }
 }
 
 #adminSheetEnabled {

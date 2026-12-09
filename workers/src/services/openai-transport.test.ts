@@ -501,3 +501,30 @@ describe("OpenAITransport.run", () => {
     expect(message).not.toContain(slashEscaped);
   });
 });
+
+describe("cancellation", () => {
+  test("a cancelled request parks no key and tries no other credential", async () => {
+    const pool = twoKeyPool();
+    const transport = new OpenAITransport({ baseUrl: BASE_URL, pool });
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(
+        new DOMException("The operation was aborted.", "AbortError")
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      transport.run(MODEL.id, { prompt: "x" }, MODEL, undefined, {
+        signal: controller.signal,
+      })
+    ).rejects.toThrow();
+
+    // One attempt, no cooldown: a cancel is not a credential failure, and
+    // the second key must not start a call nobody is waiting for.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pool.isLabelServable("a", Date.now())).toBe(true);
+    expect(pool.isLabelServable("b", Date.now())).toBe(true);
+  });
+});

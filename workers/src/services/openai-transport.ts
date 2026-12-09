@@ -279,6 +279,12 @@ export class OpenAITransport implements AITransport {
           options
         );
       } catch (error) {
+        // A cancelled request (caller abort, probe timeout) is not a
+        // credential failure: parking the key would punish a healthy one,
+        // and the next credential would start a call nobody waits for.
+        if (options?.signal?.aborted) {
+          throw error;
+        }
         if (
           error instanceof OpenAITransportError &&
           error.kind === "terminal"
@@ -322,6 +328,11 @@ export class OpenAITransport implements AITransport {
         signal: options?.signal,
       });
     } catch (error) {
+      // A cancelled request is not a credential failure: surface the abort
+      // itself so the caller sees the cancel, not a provider error.
+      if (options?.signal?.aborted) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new OpenAITransportError(
         `Agnes API request failed [credential: ${credentialTag}]: ${this.scrub(message, apiKey)}`,

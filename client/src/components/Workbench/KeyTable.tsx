@@ -144,16 +144,18 @@ export function KeyTable({
                     />
 
                     <span className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm-icon text-xs"
-                        aria-label={"Rotate key #" + key.id}
-                        title={"Rotate key #" + key.id}
-                        disabled={pending}
-                        onClick={() => onRotate?.(key)}
-                      >
-                        <i className="fa-solid fa-rotate-right" />
-                      </button>
+                      {onRotate && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm-icon text-xs"
+                          aria-label={"Rotate key #" + key.id}
+                          title={"Rotate key #" + key.id}
+                          disabled={pending}
+                          onClick={() => onRotate(key)}
+                        >
+                          <i className="fa-solid fa-rotate-right" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm-icon text-xs"

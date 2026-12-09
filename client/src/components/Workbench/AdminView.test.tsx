@@ -1946,6 +1946,51 @@ describe("the live test card in the operations rail", () => {
 });
 
 describe("bulk token onboarding in the add drawer", () => {
+  it("masks the batch textarea and offers the eye toggle where CSS masking is supported", async () => {
+    stubApi();
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+
+    const textarea = document.getElementById(
+      "adminSheetToken"
+    ) as HTMLTextAreaElement;
+    expect(textarea.className).toContain("token-masked");
+    expect(document.getElementById("adminSheetTokenEye")).not.toBeNull();
+  });
+
+  it("leaves the batch textarea plain with no eye toggle where CSS masking is unsupported", async () => {
+    // Firefox has no -webkit-text-security: the field must not be
+    // presented as masked there, and the eye toggle would lie.
+    const original = window.CSS.supports.bind(window.CSS);
+    window.CSS.supports = (property: string, value?: string) =>
+      property === "-webkit-text-security"
+        ? false
+        : original(property, value ?? "");
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      renderWorkbench();
+
+      await unlock(user);
+      await user.click(
+        screen.getByRole("button", { name: /Add new provider key/i })
+      );
+
+      const textarea = document.getElementById(
+        "adminSheetToken"
+      ) as HTMLTextAreaElement;
+      expect(textarea.className).not.toContain("token-masked");
+      expect(document.getElementById("adminSheetTokenEye")).toBeNull();
+    } finally {
+      window.CSS.supports = original;
+    }
+  });
+
   it("counts valid tokens as they are typed or pasted", async () => {
     // The counter is what the operator trusts before submitting: it
     // counts the tokens that will actually be provisioned, after the

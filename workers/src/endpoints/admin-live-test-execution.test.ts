@@ -22,7 +22,10 @@ import {
   statusOf,
   stubProbeFetch,
   type LiveResult,
-} from "./admin-live-test-harness.js";
+} from "../test-utils/admin-live-test-harness.js";
+
+const INPAINT = "@cf/runwayml/stable-diffusion-v1-5-inpainting";
+const AGNES_EXACT = "agnes-image-2.0-flash";
 
 /** A provider that never answers, recording the abort signal each request
  * carried. `reached` resolves on the first request, so a test can await the
@@ -87,16 +90,40 @@ describe("admin keys live test (#149) probe", () => {
     expect(payload["height"]).toBeUndefined();
   });
 
-  test("a hung provider probe times out instead of holding the request", async () => {
+  test("a hung provider probe times out and the remaining pairings still run", async () => {
     // Every pairing is a real inference, but one stalled provider must not
-    // hold the whole admin request open. The probe reports a timeout as a
+    // hold the whole admin request open: the probe reports a timeout as a
     // failed pairing and the remaining pairings still run.
     vi.useFakeTimers();
     try {
       const rows = [await probeRow()];
-      const { signals, reached } = stubHungFetch();
+      let calls = 0;
+      let markReached: () => void = () => {};
+      const reached = new Promise<void>((resolve) => {
+        markReached = resolve;
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((_input: unknown, _init?: RequestInit) => {
+          calls += 1;
+          if (calls === 1) {
+            // The first pairing's provider never answers.
+            markReached();
+            return new Promise<Response>(() => {});
+          }
+          return Promise.resolve(
+            new Response(JSON.stringify({ result: { image: "ZmFrZQ==" } }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          );
+        })
+      );
       const pending = statusOf(
-        post("/api/admin/keys/test", { keyIds: [1], modelIds: [SCHNELL] }),
+        post("/api/admin/keys/test", {
+          keyIds: [1],
+          modelIds: [SCHNELL, SDXL],
+        }),
         dbWithProbeRows(rows)
       );
       let settled = false;
@@ -109,10 +136,10 @@ describe("admin keys live test (#149) probe", () => {
         }
       );
       // Wait for the probe to reach the provider (which means its timeout
-      // is armed), then advance fake time until the timeout fires.
+      // is armed), then advance fake time until the timeout fires and the
+      // second pairing completes.
       await reached;
-      expect(signals).toHaveLength(1);
-      for (let i = 0; i < 200 && !settled; i += 1) {
+      for (let i = 0; i < 400 && !settled; i += 1) {
         await vi.advanceTimersByTimeAsync(100);
       }
       expect(settled).toBe(true);
@@ -121,10 +148,13 @@ describe("admin keys live test (#149) probe", () => {
       const body = (await response.json()) as {
         results: LiveResult[];
       };
-      expect(signals).toHaveLength(1);
-      expect(body.results).toHaveLength(1);
+      expect(calls).toBe(2);
+      expect(body.results).toHaveLength(2);
+      expect(body.results[0].modelId).toBe(SCHNELL);
       expect(body.results[0].ok).toBe(false);
       expect(body.results[0].error).toMatch(/timed out/i);
+      expect(body.results[1].modelId).toBe(SDXL);
+      expect(body.results[1].ok).toBe(true);
     } finally {
       vi.useRealTimers();
     }
@@ -191,6 +221,66 @@ describe("admin keys live test (#149) probe", () => {
       [2, SCHNELL, true],
       [2, SDXL, true],
     ]);
+  });
+
+  test("a repeated key id runs the pairing once", async () => {
+    const rows = [await probeRow()];
+    const calls = stubProbeFetch();
+    const results = await resultsOf(
+      { keyIds: [1, 1], modelIds: [SCHNELL] },
+      rows
+    );
+    expect(results).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("mask-required edit models probe with a minimal image and mask", async () => {
+    // stable-diffusion-v1-5-inpainting rejects a payload without both
+    // fields, so the probe must carry tiny placeholders for each.
+    const rows = [await probeRow()];
+    const calls = stubProbeFetch();
+    const results = await resultsOf({ keyIds: [1], modelIds: [INPAINT] }, rows);
+    expect(results).toHaveLength(1);
+    expect(results[0].ok).toBe(true);
+    const payload = JSON.parse(calls[0].body) as Record<string, unknown>;
+    expect(typeof payload["image_b64"]).toBe("string");
+    expect((payload["image_b64"] as string).length).toBeGreaterThan(0);
+    // The registry maps mask_b64 to the wire field `mask`.
+    expect(typeof payload["mask"]).toBe("string");
+    expect((payload["mask"] as string).length).toBeGreaterThan(0);
+  });
+
+  test("Agnes models probe at their smallest declared size, not the width floor", async () => {
+    // agnes-image-2.0-flash uses the exact size strategy: the probe must
+    // send the smallest declared supported size. The width/height floor
+    // (512) is below every declared tier and the provider rejects it.
+    // The OpenAI-compat transport expects the images-API response shape,
+    // not the Cloudflare REST envelope.
+    const rows = [await probeRow({ transport: "openai-compat" })];
+    const calls: { body: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: unknown, init?: RequestInit) => {
+        calls.push({
+          body: typeof init?.body === "string" ? init.body : "",
+        });
+        return new Response(
+          JSON.stringify({ data: [{ b64_json: "ZmFrZQ==" }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      })
+    );
+    const results = await resultsOf(
+      { keyIds: [1], modelIds: [AGNES_EXACT] },
+      rows
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0].ok).toBe(true);
+    const payload = JSON.parse(calls[0].body) as Record<string, unknown>;
+    expect(payload["size"]).toBe(
+      MODEL_CONFIGS[AGNES_EXACT].limits.supportedSizes[0]
+    );
+    expect(payload["size"]).not.toBe("512x512");
   });
 
   test("an unknown key id is a failed pairing, not a failed request", async () => {

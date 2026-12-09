@@ -140,9 +140,22 @@ export interface KeyTestResponse {
  * key against one concrete model — so the all-keys × all-models body the
  * endpoint refuses cannot be constructed, let alone sent.
  */
+/**
+ * A model id that is not the wildcard. The wildcard belongs to the other
+ * side of a run, so a model id of "*" here would build the all-keys x
+ * all-models body the endpoint refuses with HTTP 400.
+ */
+declare const concreteModelIdBrand: unique symbol;
+export type ConcreteModelId = string & {
+  readonly [concreteModelIdBrand]: "model";
+};
+
 export type RunKeyTestRequest =
   | { readonly keyIds: readonly [number]; readonly modelIds: readonly ["*"] }
-  | { readonly keyIds: readonly ["*"]; readonly modelIds: readonly [string] };
+  | {
+      readonly keyIds: readonly ["*"];
+      readonly modelIds: readonly [ConcreteModelId];
+    };
 
 /**
  * The most recent live-test run as the workbench holds it: the request

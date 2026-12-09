@@ -86,6 +86,15 @@ export function KeySheet({
   );
   const [token, setToken] = useState("");
   const [tokenVisible, setTokenVisible] = useState(false);
+  // Firefox has no CSS mask for a multi-line credential field (the
+  // single-line edit field uses type="password", which it does support).
+  // There the batch textarea stays plain text and the eye toggle would
+  // pretend otherwise, so it is not rendered.
+  const [maskSupported] = useState(
+    () =>
+      typeof CSS !== "undefined" &&
+      CSS.supports("-webkit-text-security", "disc")
+  );
   const [weight, setWeight] = useState(
     isEdit ? String(editingKey.weight) : "1"
   );
@@ -114,8 +123,12 @@ export function KeySheet({
   onCloseRef.current = onClose;
   // Only a multi-token batch is unsafe to abandon: its later answers
   // must not free a drawer that already moved on. A single add or an
-  // edit can still be dismissed while its request is in flight.
-  const closeBlocked = saving && parsedTokens.length > 1;
+  // edit can still be dismissed while its request is in flight. The
+  // guard follows the batch that was submitted, not the textarea: an
+  // operator who trims the field mid-save must not make the drawer
+  // dismissible and lose the retry state.
+  const submittedBatchSizeRef = useRef(0);
+  const closeBlocked = saving && submittedBatchSizeRef.current > 1;
   const closeBlockedRef = useRef(closeBlocked);
   closeBlockedRef.current = closeBlocked;
   const requestClose = (): void => {
@@ -219,6 +232,7 @@ export function KeySheet({
     }
 
     setLocalError(null);
+    submittedBatchSizeRef.current = isEdit ? 1 : parsedTokens.length;
     // The effective mode decides the shape: add ships the parsed batch,
     // edit the single token.
     onSave(
@@ -376,7 +390,7 @@ export function KeySheet({
                   id="adminSheetToken"
                   ref={tokenAreaRef}
                   className={`w-full font-mono${
-                    tokenVisible ? "" : " token-masked"
+                    tokenVisible || !maskSupported ? "" : " token-masked"
                   }`}
                   rows={5}
                   autoComplete="new-password"
@@ -396,23 +410,25 @@ export function KeySheet({
                       ? "1 valid token ready to add."
                       : `${parsedTokens.length} valid tokens ready to add.`}
                   </p>
-                  <button
-                    id="adminSheetTokenEye"
-                    type="button"
-                    className="btn btn-secondary btn-icon rounded"
-                    aria-label={tokenVisible ? "Hide token" : "Show token"}
-                    title={tokenVisible ? "Hide token" : "Show token"}
-                    onClick={() => {
-                      setTokenVisible((visible) => !visible);
-                      focusToken();
-                    }}
-                  >
-                    <i
-                      className={`fa-solid ${
-                        tokenVisible ? "fa-eye-slash" : "fa-eye"
-                      }`}
-                    />
-                  </button>
+                  {maskSupported && (
+                    <button
+                      id="adminSheetTokenEye"
+                      type="button"
+                      className="btn btn-secondary btn-icon rounded"
+                      aria-label={tokenVisible ? "Hide token" : "Show token"}
+                      title={tokenVisible ? "Hide token" : "Show token"}
+                      onClick={() => {
+                        setTokenVisible((visible) => !visible);
+                        focusToken();
+                      }}
+                    >
+                      <i
+                        className={`fa-solid ${
+                          tokenVisible ? "fa-eye-slash" : "fa-eye"
+                        }`}
+                      />
+                    </button>
+                  )}
                 </div>
               </>
             )}
@@ -470,7 +486,13 @@ export function KeySheet({
           <button
             id="adminSheetCancel"
             type="button"
-            className="btn btn-secondary text-sm py-1 px-3"
+            className="btn btn-secondary text-sm py-1 px-3 disabled:opacity-45"
+            disabled={closeBlocked}
+            title={
+              closeBlocked
+                ? "A multi-token batch is still saving — wait for it to finish."
+                : undefined
+            }
             onClick={requestClose}
           >
             Cancel

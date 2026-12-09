@@ -479,13 +479,16 @@ export function useAdminMutations(
   // Every key change goes out through this one call, so a refused
   // session is reported the same way whatever the request was, and no
   // mutation can forget to report it.
-  const send = async (path: string, options: ApiOptions): Promise<void> => {
-    const result = await apiFetch(path, {
+  const send = async <T = void>(
+    path: string,
+    options: ApiOptions
+  ): Promise<T> => {
+    const result = await apiFetch<T>(path, {
       ...options,
       adminKey: session.adminKey,
       authToken: session.bearerToken,
     });
-    if (result.ok) return;
+    if (result.ok) return result.data as T;
     const failure = toError(result);
     if (failure.status === 401) onRefused?.(failure);
     throw failure;
@@ -588,22 +591,11 @@ export function useAdminMutations(
   // through onRefused so a refused session ends like every other one.
   const testKeys = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "test"],
-    mutationFn: async (
-      request: RunKeyTestRequest
-    ): Promise<KeyTestResponse> => {
-      const result = await apiFetch<KeyTestResponse>(ADMIN_KEYS_TEST_PATH, {
+    mutationFn: (request: RunKeyTestRequest): Promise<KeyTestResponse> =>
+      send<KeyTestResponse>(ADMIN_KEYS_TEST_PATH, {
         method: "POST",
         body: request,
-        adminKey: session.adminKey,
-        authToken: session.bearerToken,
-      });
-      if (!result.ok) {
-        const failure = toError(result);
-        if (failure.status === 401) onRefused?.(failure);
-        throw failure;
-      }
-      return result.data as KeyTestResponse;
-    },
+      }),
   });
 
   return { addKey, updateKey, deleteKey, toggleKey, testKeys };

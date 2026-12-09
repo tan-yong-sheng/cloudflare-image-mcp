@@ -3,6 +3,7 @@ import { keyTestScope, type KeyTestScope } from "../../api/admin";
 import { useModels } from "../../api/models";
 import type {
   AdminKey,
+  ConcreteModelId,
   KeyTestResult,
   KeyTestRun,
   ModelConfig,
@@ -27,13 +28,17 @@ const STRIP_CAP = 4;
 
 /**
  * The rows the strip shows, most relevant first: every failure (the
- * operator needs the error text), then the passes by latency, cut to
- * the cap. The showing line names what the cap hid.
+ * operator needs the error text), then the fastest passes, cut to the
+ * cap. The showing line names what the cap hid.
  */
 function stripRows(results: KeyTestResult[]): KeyTestResult[] {
   const failures = results.filter((row) => !row.ok);
   const passes = results.filter((row) => row.ok).sort((a, b) => a.ms - b.ms);
-  return [...failures, ...passes].slice(0, STRIP_CAP);
+  // Every failure is shown; the cap applies to the passes only.
+  return [
+    ...failures,
+    ...passes.slice(0, Math.max(0, STRIP_CAP - failures.length)),
+  ];
 }
 
 function scopeChipClass(active: boolean): string {
@@ -61,17 +66,29 @@ export function LiveTestCard({
   const [keyId, setKeyId] = useState("");
   const [modelId, setModelId] = useState("");
 
+  // A key selected before it was disabled is no longer an option: the
+  // probe store lists enabled keys only, so such a selection would only
+  // answer "unknown". It reads as unchosen here, and the run stays dead.
+  const enabledKeys = keys.filter((key) => key.enabled !== false);
+  const effectiveKeyId = enabledKeys.some((key) => String(key.id) === keyId)
+    ? keyId
+    : "";
+
   // The concrete side must be chosen before a run can fire; the wildcard
   // side is supplied by the scope itself.
-  const ready = scope === "key" ? keyId !== "" : modelId !== "";
+  const ready = scope === "key" ? effectiveKeyId !== "" : modelId !== "";
 
   const run = () => {
-    if (scope === "key" && keyId !== "") {
-      onRun({ keyIds: [Number(keyId)], modelIds: ["*"] });
+    if (scope === "key" && effectiveKeyId !== "") {
+      onRun({ keyIds: [Number(effectiveKeyId)], modelIds: ["*"] });
       return;
     }
     if (scope === "model" && modelId !== "") {
-      onRun({ keyIds: ["*"], modelIds: [modelId] });
+      // The select only offers registry ids, so this is never "*".
+      onRun({
+        keyIds: ["*"],
+        modelIds: [modelId as ConcreteModelId],
+      });
     }
   };
 
@@ -120,21 +137,16 @@ export function LiveTestCard({
           id="adminOpsTestKeySelect"
           aria-label="Key to test"
           className="w-full text-sm"
-          value={keyId}
+          value={effectiveKeyId}
           disabled={scope !== "key" || running}
           onChange={(event) => setKeyId(event.target.value)}
         >
           <option value="">Select a key…</option>
-          {keys
-            // The probe store lists enabled keys only, so a parked key
-            // would only answer "unknown": it is not offered here.
-            // Re-enabling it makes it testable again.
-            .filter((key) => key.enabled !== false)
-            .map((key) => (
-              <option key={key.id} value={String(key.id)}>
-                {key.label} ({key.maskedKey ?? `#${key.id}`})
-              </option>
-            ))}
+          {enabledKeys.map((key) => (
+            <option key={key.id} value={String(key.id)}>
+              {key.label} ({key.maskedKey ?? `#${key.id}`})
+            </option>
+          ))}
         </select>
         <select
           id="adminOpsTestModelSelect"

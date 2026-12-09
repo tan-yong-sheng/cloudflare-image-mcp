@@ -154,6 +154,8 @@ export function AdminView() {
   // knows whether the session it belongs to still exists.
   const unlockedRef = useRef(unlocked);
   unlockedRef.current = unlocked;
+  const sessionIdRef = useRef(session.sessionId);
+  sessionIdRef.current = session.sessionId;
 
   // Escape leaves the workbench for the generator. The add/edit drawer
   // owns its own Escape, so an open drawer swallows it first.
@@ -209,6 +211,7 @@ export function AdminView() {
         const completedTokens =
           completedBatchTokensRef.current ?? new Set<string>();
         completedBatchTokensRef.current = completedTokens;
+        const batchTokens = completedTokens;
         const batchLabel = "key-" + Date.now();
         const pendingTokens = values.apiTokens
           .map((apiToken, index) => ({ apiToken, index }))
@@ -224,7 +227,12 @@ export function AdminView() {
           });
           completedTokens.add(apiToken);
         }
-        completedBatchTokensRef.current = null;
+        // Only this batch may clear the tracking: a newer batch may have
+        // taken the ref over while this one was still saving, and wiping
+        // it would make its retry resend tokens the server already has.
+        if (completedBatchTokensRef.current === batchTokens) {
+          completedBatchTokensRef.current = null;
+        }
       }
       // The panel error belongs to the panel, not to this drawer. A
       // late answer from a drawer the operator has already dismissed
@@ -253,17 +261,21 @@ export function AdminView() {
   // is the latest run's passes, never an accumulation.
   const handleRunTest = (request: RunKeyTestRequest) => {
     setTestError(null);
+    // The probe can take a while — the pairings run sequentially — so
+    // the operator may lock and re-unlock before it answers. Locking
+    // ends the session and unlocking starts a new one, so the session
+    // id at launch is part of the answer's ownership: a late answer
+    // from a previous unlock must not land in the new session's rail.
+    const launchedSessionId = session.sessionId;
     mutations.testKeys.mutate(request, {
       onSuccess: (response) => {
-        // The probe can take a while — the pairings run sequentially —
-        // so the operator may lock before it answers. An answer that
-        // lands after the lock belongs to a session that is over: the
-        // lock dropped the results, and it must not put them back.
         if (!unlockedRef.current) return;
+        if (sessionIdRef.current !== launchedSessionId) return;
         setLastRun({ request, results: response.results });
       },
       onError: (cause) => {
         if (!unlockedRef.current) return;
+        if (sessionIdRef.current !== launchedSessionId) return;
         setTestError(cause instanceof Error ? cause.message : String(cause));
       },
     });
@@ -315,7 +327,7 @@ export function AdminView() {
           <button
             id="adminOpsToggle"
             type="button"
-            className={`btn btn-primary p-2 h-10 flex items-center justify-center${
+            className={`md:hidden btn btn-primary p-2 h-10 flex items-center justify-center${
               unlocked ? "" : " hidden"
             }`}
             aria-label="Toggle operations rail"

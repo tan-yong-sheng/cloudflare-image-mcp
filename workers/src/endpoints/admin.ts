@@ -696,6 +696,16 @@ const MAX_TEST_PAIRINGS = 50;
 
 const PROBE_PROMPT = "liveness test";
 
+/** Tiny solid PNGs (64x64, ~130 bytes each) for the masked-edit probe: a
+ * model whose registry entry declares the mask required refuses a request
+ * without both, so the probe sends the smallest honest inputs instead of
+ * failing before inference ever runs. Solid gray image, solid white mask
+ * (white = the area to edit). */
+const PROBE_IMAGE_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PMQ0AAAwDoEqv9ErYvQQckD4XAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAYHLAB8+AWnmfUycAAAAAElFTkSuQmCC";
+const PROBE_MASK_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PMQ0AAAwDoPo33UrYvQQckD4XAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAYHLAMpT0sIcNbcEAAAAAElFTkSuQmCC";
+
 /**
  * One per-pairing live-test outcome — the shape the workbench card (#153)
  * renders. ms is 0 when the pairing was refused before any inference ran;
@@ -755,7 +765,15 @@ function probePayload(model: ModelConfig): Record<string, unknown> {
     ...(model.parameters["width"] && model.parameters["height"]
       ? { width, height }
       : {}),
-    ...(model.parameters["size"] ? { size: `${width}x${height}` } : {}),
+    // A size-tier provider rejects a dimension its tiers do not declare
+    // (Agnes starts at 1024x1024 while its width floor reads 512), so the
+    // probe asks for the smallest declared tier, not the numeric floor.
+    ...(model.parameters["size"]
+      ? { size: model.limits.supportedSizes[0] ?? `${width}x${height}` }
+      : {}),
+    ...(model.editCapabilities?.mask === "required"
+      ? { image_b64: PROBE_IMAGE_B64, mask_b64: PROBE_MASK_B64 }
+      : {}),
   };
   return ParamParser.buildPayload(params, model).payload;
 }
@@ -777,8 +795,11 @@ function withProbeTimeout<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      controller.abort();
+      // Reject before aborting: the race settles with the timeout error
+      // synchronously, so a fetch that rejects on abort can never replace
+      // the "timed out" text the operator reads.
       reject(new Error("provider probe timed out"));
+      controller.abort();
     }, PROBE_TIMEOUT_MS);
   });
   return Promise.race([run(controller.signal), timeout]).finally(() => {
@@ -878,7 +899,8 @@ function parseTestIds<T>(
     }
     ids.push(entry);
   }
-  return { wildcard: false, ids };
+  // A repeated id would run the same inference twice and report it twice.
+  return { wildcard: false, ids: [...new Set(ids)] };
 }
 
 /**
