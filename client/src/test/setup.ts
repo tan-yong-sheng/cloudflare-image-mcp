@@ -25,6 +25,8 @@ const supports = window.CSS?.supports?.bind(window.CSS);
 if (window.CSS) {
   window.CSS.supports = (property: string, value?: string): boolean => {
     if (property === "-webkit-text-security") return true;
-    return supports ? supports(property, value ?? "") : false;
+    return value === undefined
+      ? supports?.(property) === true
+      : supports?.(property, value) === true;
   };
 }

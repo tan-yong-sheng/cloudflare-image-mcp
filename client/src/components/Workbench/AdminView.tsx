@@ -39,6 +39,8 @@ type TokenBatch = {
   weight: number;
   enabled: boolean;
   addedLabels: string[];
+  tokenLabels: Record<number, string>;
+  inFlight?: boolean;
 };
 
 export function AdminView() {
@@ -242,14 +244,26 @@ export function AdminView() {
             weight: values.weight,
             enabled: values.enabled,
             addedLabels: [] as string[],
+            tokenLabels: values.tokenLabels ?? {},
           } satisfies TokenBatch);
+        // A batch already in flight owns the ref; a second submit would
+        // interleave its adds with the first one's and corrupt the
+        // addedLabels bookkeeping. The drawer disables its own submit
+        // while saving, so this is a belt-and-braces guard.
+        if (batch.inFlight) {
+          throw new Error(
+            "A token batch is already saving — wait for it to finish."
+          );
+        }
+        batch.inFlight = true;
         completedBatchRef.current = batch;
         const pendingTokens = values.apiTokens
           .map((apiToken, index) => ({ apiToken, index }))
           .filter(({ apiToken }) => !batch.tokens.has(apiToken));
         try {
           for (const { apiToken, index } of pendingTokens) {
-            const label = batch.label + "-" + (index + 1);
+            const label =
+              batch.tokenLabels[index] ?? batch.label + "-" + (index + 1);
             await mutations.addKey.mutateAsync({
               providerId: family?.id ?? "",
               label,
@@ -280,6 +294,9 @@ export function AdminView() {
             );
           }
           throw cause;
+        } finally {
+          // Clear the in-flight flag so a retry can proceed after a failure.
+          batch.inFlight = false;
         }
         // Only this batch may clear the tracking: a newer batch may have
         // taken the ref over while this one was still saving, and wiping
@@ -296,6 +313,10 @@ export function AdminView() {
         setSheet(null);
       }
     } catch (cause) {
+      // Clear the in-flight flag so a retry can proceed after a failure.
+      if (completedBatchRef.current?.inFlight) {
+        completedBatchRef.current.inFlight = false;
+      }
       if (sheetRef.current === submitted) {
         setSheetError(cause instanceof Error ? cause.message : String(cause));
       }

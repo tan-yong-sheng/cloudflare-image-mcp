@@ -10,6 +10,8 @@ export type SheetValues =
       accountId: string;
       /** The parsed tokens to provision, in entry order. */
       apiTokens: string[];
+      /** Stable label per parsed token position, so retries keep labels. */
+      tokenLabels?: Record<number, string>;
       weight: number;
       enabled: boolean;
     }
@@ -255,6 +257,12 @@ export function KeySheet({
             mode: "add",
             accountId: trimmedAccount,
             apiTokens: parsedTokens,
+            tokenLabels: Object.fromEntries(
+              parsedTokens.map((_, index) => [
+                index,
+                "key-" + Date.now() + "-" + (index + 1),
+              ])
+            ),
             weight: parsedWeight,
             enabled,
           }

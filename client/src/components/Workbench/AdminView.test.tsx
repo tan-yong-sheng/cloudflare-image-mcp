@@ -2373,4 +2373,60 @@ describe("the inline rotate action on key rows", () => {
     const update = calls.find((call) => call.path === "/api/admin/keys/1");
     expect(update?.body).not.toHaveProperty("apiToken");
   });
+
+  it("keeps stable labels across batch retries", async () => {
+    // A partial batch retry must reuse the labels from the first attempt,
+    // not generate new ones. Otherwise a lost response could provision
+    // the same token twice under different labels.
+    let addsSeen = 0;
+    const calls = stubApi((route) => {
+      if (route.path === "/api/admin/keys" && route.method === "POST") {
+        addsSeen += 1;
+        if (addsSeen === 2) {
+          return jsonResponse(
+            false,
+            { error: { message: "label already exists" } },
+            409
+          );
+        }
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(screen.getByLabelText(/Cloudflare account ID/i), "acct-9");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-stable-aa\ntok-stable-bb\ntok-stable-cc"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(2)
+    );
+    expect(document.getElementById("adminSheet")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(4)
+    );
+    const adds = calls.filter((call) => call.path === "/api/admin/keys");
+    // The retried tokens kept the labels their first attempt used.
+    expect(adds[2]?.body).toMatchObject({
+      label: (adds[1]?.body as { label?: string } | undefined)?.label,
+    });
+    expect(adds[3]?.body).toMatchObject({
+      label: expect.stringMatching(/^key-\d+-3$/),
+    });
+  });
 });

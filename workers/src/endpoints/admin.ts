@@ -852,7 +852,10 @@ async function runProbe(
     // raw provider payload, and a 200 carrying no image is a failure the
     // pairing must record, the same way a real generation would.
     const extracted = await extractImageResult(result);
-    if (!extracted) {
+    if (
+      !extracted ||
+      (extracted.kind === "base64" && extracted.data.length === 0)
+    ) {
       throw new Error("model response contained no image data");
     }
     return { ms: Date.now() - started };

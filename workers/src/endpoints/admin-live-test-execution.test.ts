@@ -102,6 +102,17 @@ describe("admin keys live test (#149) probe", () => {
     expect(results[0].error).toMatch(/no image/i);
   });
 
+  test("a provider answer with an empty image string fails the pairing", async () => {
+    // An empty string is not a valid image: the probe must reject it just
+    // like a missing image field.
+    const rows = [await probeRow()];
+    stubProbeFetch(200, JSON.stringify({ result: { image: "" } }));
+    const results = await resultsOf({ keyIds: [1], modelIds: [SCHNELL] }, rows);
+    expect(results).toHaveLength(1);
+    expect(results[0].ok).toBe(false);
+    expect(results[0].error).toMatch(/no image/i);
+  });
+
   test("a hung provider probe times out and the remaining pairings still run", async () => {
     // Every pairing is a real inference, but one stalled provider must not
     // hold the whole admin request open: the probe reports a timeout as a
