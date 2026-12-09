@@ -250,6 +250,15 @@ export function AdminView() {
         // keys the server already took stay added.
         const providerId = family?.id ?? "";
         let batch = completedBatchRef.current;
+        // An in-flight batch owns its retry state until its request
+        // settles, even if the operator opens a drawer for another family.
+        // Reject before the provider-mismatch reset so a second submit
+        // cannot replace the batch or clear its guard.
+        if (batch?.inFlight) {
+          throw new Error(
+            "A token batch is already saving — wait for it to finish."
+          );
+        }
         if (batch && batch.providerId !== providerId) {
           // The tracked batch belongs to another provider family: its
           // added tokens say nothing about this family's keyspace, so it
@@ -269,15 +278,6 @@ export function AdminView() {
           tokenLabels: new Map<string, string>(),
           labelSeq: 0,
         } satisfies TokenBatch;
-        // A batch already in flight owns the ref; a second submit would
-        // interleave its adds with the first one's and corrupt the
-        // addedLabels bookkeeping. The drawer disables its own submit
-        // while saving, so this is a belt-and-braces guard.
-        if (batch.inFlight) {
-          throw new Error(
-            "A token batch is already saving — wait for it to finish."
-          );
-        }
         if (batch.addedLabels.length === 0) {
           // Nothing is provisioned yet, so the form's current account,
           // weight and enabled state can safely replace the batch's —
@@ -303,7 +303,7 @@ export function AdminView() {
               batch.tokenLabels.set(apiToken, label);
             }
             await mutations.addKey.mutateAsync({
-              providerId: family?.id ?? "",
+              providerId: batch.providerId,
               label,
               apiToken,
               accountId: batch.accountId,
@@ -351,10 +351,6 @@ export function AdminView() {
         setSheet(null);
       }
     } catch (cause) {
-      // Clear the in-flight flag so a retry can proceed after a failure.
-      if (completedBatchRef.current?.inFlight) {
-        completedBatchRef.current.inFlight = false;
-      }
       if (sheetRef.current === submitted) {
         setSheetError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -630,7 +626,9 @@ export function AdminView() {
           // A started batch keeps the settings its first submit fixed;
           // the fields lock so a retry cannot split the batch.
           batchLocked={
-            completedBatchRef.current !== null &&
+            sheet.mode === "add" &&
+            family !== null &&
+            completedBatchRef.current?.providerId === family.id &&
             (completedBatchRef.current.addedLabels.length > 0 ||
               completedBatchRef.current.inFlight === true)
           }
