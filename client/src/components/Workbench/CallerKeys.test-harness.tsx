@@ -118,9 +118,12 @@ export function renderApiKeysPage({
   client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   }),
+  controls,
 }: {
   prefix?: string;
   client?: QueryClient;
+  /** Extra probes rendered beside the session probe, inside the providers. */
+  controls?: ReactNode;
 } = {}) {
   const utils = render(<AdminShell route="admin-api-keys" />, {
     wrapper: ({ children }: { children: ReactNode }) => (
@@ -129,6 +132,7 @@ export function renderApiKeysPage({
           <AuthProvider>
             <AdminKeyProvider>
               <SessionProbe prefix={prefix} />
+              {controls}
               {children}
             </AdminKeyProvider>
           </AuthProvider>

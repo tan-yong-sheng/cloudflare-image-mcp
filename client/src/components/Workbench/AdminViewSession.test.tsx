@@ -63,8 +63,12 @@ describe("the workbench session boundary", () => {
     await user.click(
       screen.getByRole("button", { name: /Lock the administrative area/i })
     );
+    // The gate stays in the DOM while hidden, so its presence proves
+    // nothing: the lock has to make it visible again.
     await waitFor(() =>
-      expect(screen.getByTestId("adminUnlock")).toBeInTheDocument()
+      expect(document.getElementById("adminGate")?.className).not.toContain(
+        "hidden"
+      )
     );
     await user.type(
       screen.getByLabelText(/Management Key/i),
@@ -121,7 +125,9 @@ describe("the workbench session boundary", () => {
     await gate.started;
     await user.click(document.getElementById("adminLock") as HTMLElement);
     await waitFor(() =>
-      expect(screen.getByTestId("adminUnlock")).toBeInTheDocument()
+      expect(document.getElementById("adminGate")?.className).not.toContain(
+        "hidden"
+      )
     );
 
     gate.release();
@@ -129,7 +135,9 @@ describe("the workbench session boundary", () => {
       expect(endedReasonProbe.textContent).toBe(SESSION_EXPIRED_MESSAGE)
     );
 
-    expect(screen.getByTestId("admin-workbench-session").textContent).toBe(
+    // The session id moves when the session ends, so a request the ended
+    // session left in flight can never match it again.
+    expect(screen.getByTestId("admin-workbench-session").textContent).not.toBe(
       sessionBeforeToggle
     );
     expect(window.sessionStorage.getItem("api_key")).toBeNull();

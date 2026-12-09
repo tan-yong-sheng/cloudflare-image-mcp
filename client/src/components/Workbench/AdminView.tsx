@@ -38,14 +38,8 @@ interface AdminViewProps {
  */
 export function AdminView({ onGateRefusal }: AdminViewProps) {
   const session = useAdminSession();
-  const { adminKey, lock } = useAdminKey();
+  const { adminKey, lock, isLiveSession } = useAdminKey();
   const { logout } = useAuth();
-  const liveSessionRef = useRef(session.sessionId);
-  liveSessionRef.current = session.sessionId;
-  const isLiveSession = useCallback(
-    (requestSessionId: number) => liveSessionRef.current === requestSessionId,
-    []
-  );
 
   // A refused session is a refused session whichever request hit it:
   // the bearer key is no longer accepted, so the whole session is over

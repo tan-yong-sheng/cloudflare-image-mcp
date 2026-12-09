@@ -9,6 +9,7 @@ import {
   useAdminMutations,
   useCreateCallerKey,
   useHealth,
+  type AdminSession,
 } from "./admin";
 import type { AdminHealth } from "./types";
 import { SESSION_EXPIRED_MESSAGE } from "../app/auth";
@@ -471,12 +472,15 @@ describe("the admin API client", () => {
       sessionId: 1,
     };
     const refusals: number[] = [];
-    const { result } = renderHook(
-      () =>
-        useCreateCallerKey(session, (_failure, requestSessionId) => {
+    const { result, rerender } = renderHook(
+      ({ current }: { current: AdminSession }) =>
+        useCreateCallerKey(current, (_failure, requestSessionId) => {
           refusals.push(requestSessionId);
         }),
-      { wrapper: wrapper(client) }
+      {
+        wrapper: wrapper(client),
+        initialProps: { current: session },
+      }
     );
 
     let createResult: Promise<unknown> | undefined;
@@ -484,6 +488,11 @@ describe("the admin API client", () => {
       createResult = result.current.mutateAsync({ name: "Stale" });
     });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    // The session the operator is looking at has moved on by the time the
+    // answer lands. The callback must still name the session the request
+    // started in, not the one on screen now.
+    rerender({ current: { ...session, sessionId: 2 } });
 
     act(() => {
       resolveCreate?.(

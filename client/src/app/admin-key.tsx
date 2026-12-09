@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,8 +38,9 @@ interface AdminKeyContextValue {
   /** The management key, or null while the panel is locked. */
   adminKey: string | null;
   /**
-   * Identifies the current unlock session. It changes on unlock so late
-   * callbacks cannot update a newer session.
+   * Identifies the current session. It changes on unlock, and on every
+   * replacement of the bearer key, so a request the previous session
+   * left in flight cannot end the session that replaced it.
    */
   sessionId: number;
   isCurrentSession: (sessionId: number) => boolean;
@@ -60,6 +62,17 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
     sessionIdRef.current += 1;
     setSessionId(sessionIdRef.current);
   }, []);
+  // A refused request ends the session it was sent in. Signing out and
+  // back in replaces the bearer key without unlocking the panel, so the
+  // session id has to move with it: otherwise a 401 the previous bearer
+  // left in flight would end the session the operator just started.
+  const { token } = useAuth();
+  const lastTokenRef = useRef(token);
+  useLayoutEffect(() => {
+    if (lastTokenRef.current === token) return;
+    lastTokenRef.current = token;
+    advanceSession();
+  }, [token, advanceSession]);
   const isCurrentSession = useCallback(
     (candidate: number) =>
       keyRef.current !== null && sessionIdRef.current === candidate,
