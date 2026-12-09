@@ -44,7 +44,11 @@ interface AdminKeyContextValue {
    */
   sessionId: number;
   isCurrentSession: (sessionId: number) => boolean;
-  /** True while the unlock session id still matches, including while locked. */
+  /**
+   * True while the session id still matches, including while locked. It
+   * changes on unlock and on every replacement of the bearer key, like
+   * `sessionId`; unlike `isCurrentSession` it does not require a held key.
+   */
   isLiveSession: (sessionId: number) => boolean;
   unlock: (key: string) => void;
   lock: () => void;
