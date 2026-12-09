@@ -189,15 +189,29 @@ export async function createCallerKeyRequest(
   return result.data as AdminCallerKeyCreated;
 }
 
+/**
+ * What a caller-key mutation does when the server refuses it with a 401.
+ *
+ * The refusal carries the unlock session the request was started in, not
+ * the session that happens to be on screen when the answer lands: a
+ * request the previous session left in flight must not end the session
+ * that replaced it.
+ */
+export type CallerKeyRefusalHandler = (
+  failure: AdminApiError,
+  requestSessionId: number
+) => void;
+
 export function useCreateCallerKey(
   session: AdminSession,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "create-caller-key"],
     mutationFn: (variables: CreateCallerKeyVariables) =>
       createCallerKeyRequest(session, variables),
+    onMutate: () => ({ sessionId: session.sessionId }),
     onSuccess: () => {
       // The list grew; the refetch is what makes the row appear. The
       // secret itself is not put into any cache: the caller received it
@@ -207,13 +221,15 @@ export function useCreateCallerKey(
       // already holds the value from the awaited result.
       dropCallerKeySecretMutations(queryClient);
     },
-    onError: (error: AdminApiError) => {
+    onError: (error: AdminApiError, _variables, context) => {
       // The variables hold the operator-typed secret. A FAILED create used
       // to leave them in the mutation cache until GC (review M3), which
       // contradicts the page's "component state only" claim — so the
       // secret-bearing entries go on failure as well, not only on success.
       dropCallerKeySecretMutations(queryClient);
-      if (error.status === 401) onRefused?.(error);
+      if (error.status === 401) {
+        onRefused?.(error, context?.sessionId ?? session.sessionId);
+      }
     },
   });
 }
@@ -254,20 +270,23 @@ export async function rotateCallerKeyRequest(
 
 export function useRotateCallerKey(
   session: AdminSession,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "rotate-caller-key"],
     mutationFn: (variables: { keyId: number }) =>
       rotateCallerKeyRequest(session, variables.keyId),
+    onMutate: () => ({ sessionId: session.sessionId }),
     onSuccess: () => {
       // The mask changed with the secret; the refetch is what shows it.
       queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY });
       dropCallerKeySecretMutations(queryClient);
     },
-    onError: (error: AdminApiError) => {
-      if (error.status === 401) onRefused?.(error);
+    onError: (error: AdminApiError, _variables, context) => {
+      if (error.status === 401) {
+        onRefused?.(error, context?.sessionId ?? session.sessionId);
+      }
     },
   });
 }
@@ -317,23 +336,26 @@ function useCallerKeyMutation<TVariables, TResponse>(
   session: AdminSession,
   name: string,
   request: (session: AdminSession, variables: TVariables) => Promise<TResponse>,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, name],
     mutationFn: (variables: TVariables) => request(session, variables),
+    onMutate: () => ({ sessionId: session.sessionId }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: CALLER_KEYS_QUERY_FAMILY }),
-    onError: (error: AdminApiError) => {
-      if (error.status === 401) onRefused?.(error);
+    onError: (error: AdminApiError, _variables, context) => {
+      if (error.status === 401) {
+        onRefused?.(error, context?.sessionId ?? session.sessionId);
+      }
     },
   });
 }
 
 export function useToggleCallerKey(
   session: AdminSession,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   return useCallerKeyMutation(
     session,
@@ -350,7 +372,7 @@ export function useToggleCallerKey(
 
 export function useRenameCallerKey(
   session: AdminSession,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   return useCallerKeyMutation(
     session,
@@ -367,7 +389,7 @@ export function useRenameCallerKey(
 
 export function useDeleteCallerKey(
   session: AdminSession,
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: CallerKeyRefusalHandler
 ) {
   return useCallerKeyMutation(
     session,
@@ -446,7 +468,7 @@ export function useAdminMutations(
    * a refused session whichever request hit it, and only the caller
    * knows what ending the session means outside this screen.
    */
-  onRefused?: (failure: AdminApiError) => void
+  onRefused?: (failure: AdminApiError, requestSessionId: number) => void
 ) {
   const queryClient = useQueryClient();
   const healthKey = healthQueryKey(session.sessionId);
@@ -463,7 +485,11 @@ export function useAdminMutations(
   // Every key change goes out through this one call, so a refused
   // session is reported the same way whatever the request was, and no
   // mutation can forget to report it.
-  const send = async (path: string, options: ApiOptions): Promise<void> => {
+  const send = async (
+    path: string,
+    options: ApiOptions,
+    requestSessionId: number
+  ): Promise<void> => {
     const result = await apiFetch(path, {
       ...options,
       adminKey: session.adminKey,
@@ -471,14 +497,19 @@ export function useAdminMutations(
     });
     if (result.ok) return;
     const failure = toError(result);
-    if (failure.status === 401) onRefused?.(failure);
+    if (failure.status === 401) onRefused?.(failure, requestSessionId);
     throw failure;
   };
 
   const addKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "add"],
     mutationFn: async (variables: AddKeyVariables) => {
-      await send(ADMIN_KEYS_PATH, { method: "POST", body: variables });
+      const requestSessionId = session.sessionId;
+      await send(
+        ADMIN_KEYS_PATH,
+        { method: "POST", body: variables },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -486,16 +517,18 @@ export function useAdminMutations(
   const updateKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "update"],
     mutationFn: async (variables: UpdateKeyVariables) => {
+      const requestSessionId = session.sessionId;
       const body: Record<string, unknown> = {
         accountId: variables.accountId,
         weight: variables.weight,
         enabled: variables.enabled,
       };
       if (variables.apiToken) body.apiToken = variables.apiToken;
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}`, {
-        method: "PATCH",
-        body,
-      });
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}`,
+        { method: "PATCH", body },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -503,9 +536,12 @@ export function useAdminMutations(
   const deleteKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "delete"],
     mutationFn: async (variables: { keyId: number }) => {
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}/delete`, {
-        method: "POST",
-      });
+      const requestSessionId = session.sessionId;
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}/delete`,
+        { method: "POST" },
+        requestSessionId
+      );
     },
     onSuccess: invalidate,
   });
@@ -513,10 +549,12 @@ export function useAdminMutations(
   const toggleKey = useMutation({
     mutationKey: [...ADMIN_MUTATION_KEY, "toggle"],
     mutationFn: async (variables: ToggleKeyVariables) => {
-      await send(`${ADMIN_KEYS_PATH}/${variables.keyId}`, {
-        method: "PATCH",
-        body: { enabled: variables.enabled },
-      });
+      const requestSessionId = session.sessionId;
+      await send(
+        `${ADMIN_KEYS_PATH}/${variables.keyId}`,
+        { method: "PATCH", body: { enabled: variables.enabled } },
+        requestSessionId
+      );
     },
     // The switch shows the operator's choice immediately, and the cache
     // is corrected from the server's answer. A second toggle while the

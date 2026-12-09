@@ -7,9 +7,12 @@ import {
   HEALTH_QUERY_FAMILY,
   healthQueryKey,
   useAdminMutations,
+  useCreateCallerKey,
   useHealth,
+  type AdminSession,
 } from "./admin";
 import type { AdminHealth } from "./types";
+import { SESSION_EXPIRED_MESSAGE } from "../app/auth";
 
 /**
  * The admin API client.
@@ -451,6 +454,58 @@ describe("the admin API client", () => {
       (updateCall?.[1]?.body ?? "{}") as string
     ) as Record<string, unknown>;
     expect(body).not.toHaveProperty("apiToken");
+  });
+
+  it("passes the originating session to caller-key refusal callbacks after it changes", async () => {
+    let resolveCreate: ((response: Response) => void) | undefined;
+    const pending = new Promise<Response>((resolve) => {
+      resolveCreate = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => pending)
+    );
+
+    const session = {
+      adminKey: "management-key",
+      bearerToken: "bearer-key",
+      sessionId: 1,
+    };
+    const refusals: number[] = [];
+    const { result, rerender } = renderHook(
+      ({ current }: { current: AdminSession }) =>
+        useCreateCallerKey(current, (_failure, requestSessionId) => {
+          refusals.push(requestSessionId);
+        }),
+      {
+        wrapper: wrapper(client),
+        initialProps: { current: session },
+      }
+    );
+
+    let createResult: Promise<unknown> | undefined;
+    act(() => {
+      createResult = result.current.mutateAsync({ name: "Stale" });
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    // The session the operator is looking at has moved on by the time the
+    // answer lands. The callback must still name the session the request
+    // started in, not the one on screen now.
+    rerender({ current: { ...session, sessionId: 2 } });
+
+    act(() => {
+      resolveCreate?.(
+        jsonResponse(
+          false,
+          { error: { message: SESSION_EXPIRED_MESSAGE } },
+          401
+        )
+      );
+    });
+    await expect(createResult).rejects.toBeInstanceOf(AdminApiError);
+
+    expect(refusals).toEqual([1]);
   });
 
   it("deletes a key through the delete route", async () => {

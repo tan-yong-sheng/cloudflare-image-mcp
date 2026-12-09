@@ -9,13 +9,16 @@ import {
 } from "../../api/admin";
 import { useAdminKey, useAdminSession } from "../../app/admin-key";
 import { useAuth, SESSION_EXPIRED_MESSAGE } from "../../app/auth";
-import { LogoutButton, ThemeToggleButton } from "../AppHeader";
 import type { AdminCallerKey } from "../../api/types";
-import { adminRefusal, gateErrorFor } from "./admin-gate";
+import { adminRefusal } from "./admin-gate";
 import { CallerKeyCreate } from "./CallerKeyCreate";
 import { CallerKeyTable } from "./CallerKeyTable";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { UnlockGate } from "./UnlockGate";
+
+interface ApiKeysPageProps {
+  /** Called when the admin gate refuses a request (403). */
+  onGateRefusal?: (failure: unknown) => void;
+}
 
 /**
  * The API-keys page.
@@ -33,11 +36,11 @@ import { UnlockGate } from "./UnlockGate";
  * It is behind the same management-key gate as the workbench, and the
  * unlock is shared: arriving here from the workbench keeps the session,
  * opening it cold asks for the key. Nothing behind the gate is requested
- * before it is in hand.
+ * before it is in hand. The gate itself belongs to `AdminShell`.
  */
-export function ApiKeysPage() {
+export function ApiKeysPage({ onGateRefusal }: ApiKeysPageProps = {}) {
   const session = useAdminSession();
-  const { adminKey, unlock, lock } = useAdminKey();
+  const { adminKey, isCurrentSession, isLiveSession, lock } = useAdminKey();
   const { logout } = useAuth();
 
   // Every piece of one-shot secret material this page holds. Teardown
@@ -55,10 +58,6 @@ export function ApiKeysPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const clearSecretState = useCallback(() => {
-    // Synchronous invalidation first: the state updates below are applied
-    // on the next render, and a request that resolves before then must
-    // already see the session as over.
-    unlockedRef.current = false;
     setCreated(null);
     setRotating(null);
     setDeleting(null);
@@ -77,28 +76,46 @@ export function ApiKeysPage() {
   }, [clearSecretState, lock, logout]);
 
   const callerKeys = useCallerKeys(session);
-  const createKey = useCreateCallerKey(session, endRefusedSession);
-  const rotateKey = useRotateCallerKey(session, endRefusedSession);
-  const toggleKey = useToggleCallerKey(session, endRefusedSession);
-  const renameKey = useRenameCallerKey(session, endRefusedSession);
-  const deleteKey = useDeleteCallerKey(session, endRefusedSession);
+  // A refused mutation ends the session only if the session it was sent
+  // from is the one on screen. The refusal names the session the request
+  // started in, so a request the previous session left in flight cannot
+  // sign out the operator who unlocked since (review thread on #139).
+  const refuseIfCurrent = useCallback(
+    (_failure: unknown, requestSessionId: number) => {
+      if (!isLiveSession(requestSessionId)) return;
+      endRefusedSession();
+    },
+    [endRefusedSession, isLiveSession]
+  );
+  const createKey = useCreateCallerKey(session, refuseIfCurrent);
+  const rotateKey = useRotateCallerKey(session, refuseIfCurrent);
+  const toggleKey = useToggleCallerKey(session, refuseIfCurrent);
+  const renameKey = useRenameCallerKey(session, refuseIfCurrent);
+  const deleteKey = useDeleteCallerKey(session, refuseIfCurrent);
 
-  const [gateError, setGateError] = useState<string | null>(null);
-  const [panelError, setPanelError] = useState<string | null>(null);
+  // Two kinds of failure, two slots. A failed read and a failed mutation
+  // are different claims about the page: the read is about the list, the
+  // mutation is about the action the operator just took. Clearing one
+  // must not clear the other, or a recovered read would erase the reason
+  // a rotate failed.
+  const [readError, setReadError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const panelError = mutationError ?? readError;
+  const setPanelError = setMutationError;
   const handledError = useRef<unknown>(null);
-  // Whether the panel is unlocked right now, read from an async
-  // continuation that may outlive the render it started in (review M2:
-  // a create/rotate that resolves after a lock must not put the plaintext
-  // back into state).
-  // Read by async continuations that may outlive the render they started
-  // in. Teardown sets it false SYNCHRONOUSLY: `lock()` only schedules a
-  // state update, so a promise resolving in that window would otherwise
-  // pass the guard and put the plaintext back after the teardown
-  // (review round 2).
-  const unlockedRef = useRef(false);
+  // Locking ends the session from anywhere - the rail's lock button, the
+  // sign-out, or a key the server refused - and the one-shot secret goes
+  // with it. A created or rotated secret is shown exactly once; leaving
+  // it in state would let a second unlock redisplay it.
+  const wasUnlocked = useRef(false);
   useEffect(() => {
-    unlockedRef.current = adminKey !== null;
-  }, [adminKey]);
+    if (wasUnlocked.current && adminKey === null) {
+      clearSecretState();
+      setReadError(null);
+      setMutationError(null);
+    }
+    wasUnlocked.current = adminKey !== null;
+  }, [adminKey, clearSecretState]);
 
   // A notice fades on its own, the way the workbench's notice does.
   useEffect(() => {
@@ -110,7 +127,11 @@ export function ApiKeysPage() {
   useEffect(() => {
     if (!callerKeys.isError) {
       handledError.current = null;
-      setPanelError(null);
+      // The list loaded, so the previous read's error is no longer true of
+      // the page: a stale message would keep claiming a failure the server
+      // has since answered. The mutation error is untouched: it is about
+      // an action, not about the list.
+      setReadError(null);
       return;
     }
     if (handledError.current === callerKeys.error) return;
@@ -122,83 +143,51 @@ export function ApiKeysPage() {
       return;
     }
     if (refusal?.status === 403) {
-      lock();
-      clearSecretState();
-      setGateError(gateErrorFor(refusal));
+      if (onGateRefusal) {
+        onGateRefusal(failure);
+      } else {
+        lock();
+        clearSecretState();
+      }
       return;
     }
-    setPanelError(failure instanceof Error ? failure.message : String(failure));
+    setReadError(failure instanceof Error ? failure.message : String(failure));
   }, [
     callerKeys.isError,
     callerKeys.error,
     clearSecretState,
     endRefusedSession,
     lock,
+    onGateRefusal,
   ]);
 
   const unlocked = adminKey !== null;
 
-  const handleLock = () => {
-    // The provider owns the teardown: it drops the key and the cached
-    // list together — and the one-shot secret and the open confirmation
-    // with them. A locked panel leaves nothing behind to read.
-    lock();
-    setGateError(null);
-    setPanelError(null);
-    clearSecretState();
-  };
-
   return (
     <main
       id="apiKeysView"
-      className="container mx-auto px-4 py-4 max-w-6xl"
+      className="min-w-0"
       role="main"
       aria-labelledby="apiKeysTitle"
     >
-      <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-700">
-        <div className="flex items-center space-x-3">
-          <button
-            id="apiKeysBackBtn"
-            type="button"
-            className="btn btn-secondary p-2 h-10 flex items-center justify-center rounded"
-            aria-label="Back to the provider workbench"
-            onClick={() => {
-              window.location.hash = "#admin";
-            }}
-          >
-            <i className="fa-solid fa-arrow-left mr-2" />
-            Workbench
-          </button>
-          <h1 id="apiKeysTitle" className="text-xl font-bold">
-            API keys
-          </h1>
-        </div>
-        <div className="flex items-center space-x-2">
-          <button
-            id="apiKeysLock"
-            type="button"
-            className={`btn btn-secondary p-2 h-10 flex items-center justify-center${
-              unlocked ? "" : " hidden"
-            }`}
-            aria-label="Lock API keys"
-            onClick={handleLock}
-          >
-            <i className="fa-solid fa-lock mr-2" />
-            Lock
-          </button>
-          <ThemeToggleButton id="themeToggleApiKeys" />
-          <LogoutButton id="logoutButtonApiKeys" />
-        </div>
+      <div className="mb-4">
+        <h1
+          id="apiKeysTitle"
+          className="text-lg font-bold flex items-center gap-2"
+          tabIndex={-1}
+        >
+          <i className="fa-solid fa-key text-primary" />
+          API keys
+        </h1>
+        <p id="apiKeysIntro" className="text-xs text-muted mt-1 max-w-3xl">
+          The keys your clients send in{" "}
+          <span className="font-mono">Authorization: Bearer</span> to call this
+          Worker&apos;s <span className="font-mono">/v1</span> and{" "}
+          <span className="font-mono">/mcp</span> endpoints. They are not
+          provider credentials: a provider key authenticates the Worker to
+          Cloudflare and lives on the workbench.
+        </p>
       </div>
-
-      <p id="apiKeysIntro" className="text-sm text-muted mb-4 max-w-3xl">
-        The keys your clients send in{" "}
-        <span className="font-mono">Authorization: Bearer</span> to call this
-        Worker&apos;s <span className="font-mono">/v1</span> and{" "}
-        <span className="font-mono">/mcp</span> endpoints. They are not provider
-        credentials: a provider key authenticates the Worker to Cloudflare. It
-        lives on the workbench.
-      </p>
 
       <p
         id="apiKeysError"
@@ -211,7 +200,7 @@ export function ApiKeysPage() {
       </p>
 
       <div
-        id="apiKeysPanel"
+        id="adminCallerKeysPanel"
         className={`space-y-4${unlocked ? "" : " hidden"}`}
       >
         {/*
@@ -228,10 +217,11 @@ export function ApiKeysPage() {
               created={created}
               onDismiss={() => setCreated(null)}
               onSubmit={async (values) => {
+                const requestSessionId = session.sessionId;
                 const result = await createKey.mutateAsync(values);
                 // The session may have ended while the request was open: a
                 // locked panel must not receive the plaintext (review M2).
-                if (!unlockedRef.current) return;
+                if (!isCurrentSession(requestSessionId)) return;
                 setCreated({
                   kind: "created",
                   name: result.key.name,
@@ -259,28 +249,35 @@ export function ApiKeysPage() {
                 setRotating(key);
               }}
               onToggle={(key, _enabled) => {
+                const requestSessionId = session.sessionId;
                 setPanelError(null);
                 toggleKey.mutate(
                   { keyId: key.id },
                   {
                     onSuccess: (result) => {
+                      if (!isCurrentSession(requestSessionId)) return;
                       if (result.warning) setNotice(result.warning);
                     },
-                    onError: (cause) =>
+                    onError: (cause) => {
+                      if (!isCurrentSession(requestSessionId)) return;
                       setPanelError(
                         cause instanceof Error ? cause.message : String(cause)
-                      ),
+                      );
+                    },
                   }
                 );
               }}
               onRenameSubmit={async (key, name) => {
+                const requestSessionId = session.sessionId;
                 setPanelError(null);
                 try {
                   await renameKey.mutateAsync({ keyId: key.id, name });
                 } catch (cause) {
-                  setPanelError(
-                    cause instanceof Error ? cause.message : String(cause)
-                  );
+                  if (isCurrentSession(requestSessionId)) {
+                    setPanelError(
+                      cause instanceof Error ? cause.message : String(cause)
+                    );
+                  }
                   throw cause;
                 }
               }}
@@ -305,7 +302,7 @@ export function ApiKeysPage() {
         open={
           deleting
             ? {
-                title: `Delete “${deleting.name}”?`,
+                title: `Delete "${deleting.name}"?`,
                 message:
                   "This cannot be undone. Clients using this key will lose access. The audit trail stays; the key does not come back.",
               }
@@ -316,15 +313,19 @@ export function ApiKeysPage() {
         onCancel={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return;
+          const requestSessionId = session.sessionId;
           try {
             const result = await deleteKey.mutateAsync({ keyId: deleting.id });
+            if (!isCurrentSession(requestSessionId)) return;
             if (result.warning) setNotice(result.warning);
             setDeleting(null);
           } catch (cause) {
-            setPanelError(
-              cause instanceof Error ? cause.message : String(cause)
-            );
-            setDeleting(null);
+            if (isCurrentSession(requestSessionId)) {
+              setPanelError(
+                cause instanceof Error ? cause.message : String(cause)
+              );
+              setDeleting(null);
+            }
           }
         }}
       />
@@ -333,7 +334,7 @@ export function ApiKeysPage() {
         open={
           rotating
             ? {
-                title: `Rotate “${rotating.name}”?`,
+                title: `Rotate "${rotating.name}"?`,
                 message:
                   "Clients using this key will need the new key. The old secret stops working when the rotation lands — unless that same secret is also set in API_KEYS, in which case it keeps working and you are told so afterwards.",
               }
@@ -344,10 +345,11 @@ export function ApiKeysPage() {
         onCancel={() => setRotating(null)}
         onConfirm={async () => {
           if (!rotating) return;
+          const requestSessionId = session.sessionId;
           try {
             const result = await rotateKey.mutateAsync({ keyId: rotating.id });
+            if (!isCurrentSession(requestSessionId)) return;
             setRotating(null);
-            if (!unlockedRef.current) return;
             setCreated({
               kind: "rotated",
               name: result.key.name,
@@ -355,21 +357,13 @@ export function ApiKeysPage() {
               ...(result.warning ? { warning: result.warning } : {}),
             });
           } catch (cause) {
-            setPanelError(
-              cause instanceof Error ? cause.message : String(cause)
-            );
-            setRotating(null);
+            if (isCurrentSession(requestSessionId)) {
+              setPanelError(
+                cause instanceof Error ? cause.message : String(cause)
+              );
+              setRotating(null);
+            }
           }
-        }}
-      />
-
-      <UnlockGate
-        key={unlocked ? "unlocked" : "locked"}
-        hidden={unlocked}
-        error={gateError}
-        onUnlock={(key) => {
-          setGateError(null);
-          unlock(key);
         }}
       />
     </main>

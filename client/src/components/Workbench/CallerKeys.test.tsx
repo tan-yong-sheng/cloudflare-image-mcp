@@ -1,121 +1,23 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
-import { AdminKeyProvider } from "../../app/admin-key";
-import { AuthProvider } from "../../app/auth";
-import { ThemeProvider } from "../../app/theme";
 import { CALLER_KEYS_QUERY_FAMILY } from "../../api/admin";
-import { ApiKeysPage } from "./ApiKeysPage";
+import {
+  CALLER_KEYS,
+  HEALTH,
+  jsonResponse,
+  renderApiKeysPage,
+  stubApi,
+  unlock,
+} from "./CallerKeys.test-harness";
 
 /**
- * The API-keys page.
- *
- * These are the keys a client presents to reach this Worker's API (the
- * domain calls them caller keys; the UI calls them API keys). The rules
- * these tests pin: the list is behind the management-key gate like
- * everything else behind it, each key is shown by name and masked hint,
- * a disabled key is visible as disabled, and locking the page leaves
- * nothing of the list behind to read.
+ * The API-keys page: the keys a client presents to reach this Worker's
+ * API (the domain calls them caller keys; the UI calls them API keys).
+ * The list is behind the management-key gate, each key is shown by name
+ * and masked hint, a disabled key is visible as disabled, and locking
+ * the page leaves nothing of the list behind to read.
  */
-
-const HEALTH = {
-  providers: [
-    {
-      id: "cloudflare",
-      displayName: "Cloudflare Workers AI",
-      transport: "cloudflare-rest",
-    },
-  ],
-  keys: [],
-  exposure: [],
-  configVersion: 1,
-  hasServableCredential: false,
-  hasServableCredentialByProvider: { cloudflare: false },
-};
-
-const CALLER_KEYS = {
-  keys: [
-    {
-      id: 1,
-      name: "Laptop",
-      maskedKey: "sk-mgmt-…a1b2",
-      enabled: true,
-      createdAt: 1_700_000_000,
-      updatedAt: 1_700_000_000,
-    },
-    {
-      id: 2,
-      name: "CI",
-      maskedKey: "…c3d4",
-      enabled: false,
-      createdAt: 1_700_000_100,
-      updatedAt: 1_700_000_100,
-    },
-  ],
-};
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(body),
-  } as unknown as Response;
-}
-
-type Route = { path: string; method: string };
-
-function stubApi(
-  callerKeys: unknown = CALLER_KEYS,
-  callerKeysStatus: number | ((attempt: number) => number) = 200
-) {
-  const calls: Route[] = [];
-  let attempt = 0;
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = typeof input === "string" ? input : input.toString();
-      calls.push({ path, method: init?.method ?? "GET" });
-      if (path === "/api/admin/health") return jsonResponse(HEALTH);
-      if (path === "/api/admin/caller-keys") {
-        const status =
-          typeof callerKeysStatus === "function"
-            ? callerKeysStatus(attempt++)
-            : callerKeysStatus;
-        return jsonResponse(callerKeys, status);
-      }
-      if (path === "/api/internal/models") return jsonResponse([]);
-      return jsonResponse({});
-    }
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  return calls;
-}
-
-function renderApiKeysPage() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>
-        <AuthProvider>
-          <AdminKeyProvider>{children}</AdminKeyProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
-  const utils = render(<ApiKeysPage />, { wrapper });
-  return { ...utils, client };
-}
-
-async function unlock(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(/Management Key/i), "management-key");
-  await user.click(screen.getByRole("button", { name: /Unlock/i }));
-  await waitFor(() =>
-    expect(document.getElementById("adminCallerKeys")?.children.length).toBe(2)
-  );
-}
 
 describe("the API-keys page", () => {
   beforeEach(() => {
@@ -249,7 +151,9 @@ describe("the API-keys page", () => {
 
     await unlock(user);
 
-    await user.click(screen.getByRole("button", { name: /Lock API keys/i }));
+    await user.click(
+      screen.getByRole("button", { name: /Lock the administrative area/i })
+    );
 
     // A locked panel must leave nothing behind to read: neither the
     // active session's list nor the placeholder the locked session left.
@@ -466,7 +370,7 @@ describe("creating a caller key (#126)", () => {
       expect(document.getElementById("callerKeySecret")).not.toBeNull()
     );
 
-    await user.click(screen.getByRole("button", { name: /Lock API keys/i }));
+    await user.click(document.getElementById("adminLock") as HTMLElement);
 
     // Locking ends the session: the banner goes with it, the same way the
     // cached list does. Re-unlocking starts from a page with no secret.
@@ -560,7 +464,7 @@ describe("rotating a caller key (#127)", () => {
       document.getElementById("adminCallerKeyRotate-1") as HTMLElement
     );
 
-    expect(screen.getByText(/Rotate “Laptop”\?/)).toBeTruthy();
+    expect(screen.getByText(/Rotate "Laptop"\?/)).toBeTruthy();
     expect(
       document.getElementById("callerKeyConfirmMessage")?.textContent
     ).toContain("Clients using this key will need the new key");
@@ -582,7 +486,7 @@ describe("rotating a caller key (#127)", () => {
       document.getElementById("callerKeyConfirmCancel") as HTMLElement
     );
 
-    expect(screen.queryByText(/Rotate “Laptop”\?/)).toBeNull();
+    expect(screen.queryByText(/Rotate "Laptop"\?/)).toBeNull();
     expect(rotates).toHaveLength(0);
   });
 
@@ -612,7 +516,7 @@ describe("rotating a caller key (#127)", () => {
     );
     // The dialog is done; the mask refetches to the new hint.
     await waitFor(() =>
-      expect(screen.queryByText(/Rotate “Laptop”\?/)).toBeNull()
+      expect(screen.queryByText(/Rotate "Laptop"\?/)).toBeNull()
     );
   });
 
@@ -638,6 +542,99 @@ describe("rotating a caller key (#127)", () => {
       )
     );
     // A failed rotate produced no plaintext, so there is no banner.
+    expect(document.getElementById("callerKeyCreated")).toBeNull();
+  });
+
+  it("drops an in-flight rotate failure across a session boundary", async () => {
+    let finishRotate!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && path.includes("/rotate")) {
+        return new Promise<Response>((resolve) => {
+          finishRotate = resolve;
+        });
+      }
+      if (path === "/api/admin/caller-keys") {
+        return Promise.resolve(jsonResponse(CALLER_KEYS));
+      }
+      if (path === "/api/admin/health") {
+        return Promise.resolve(jsonResponse(HEALTH));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderApiKeysPage();
+    await unlock(user);
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-1") as HTMLElement
+    );
+    await user.click(
+      document.getElementById("callerKeyConfirmOk") as HTMLElement
+    );
+
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await unlock(user, "replacement-management-key");
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-2") as HTMLElement
+    );
+
+    finishRotate(
+      jsonResponse({ error: { message: "old session rotate failed" } }, 500)
+    );
+
+    await waitFor(() =>
+      expect(document.getElementById("callerKeyConfirmOk")).not.toBeDisabled()
+    );
+    expect(screen.getByText(/Rotate "CI"\?/)).toBeTruthy();
+    expect(
+      document.getElementById("apiKeysError")?.textContent ?? ""
+    ).not.toContain("old session rotate failed");
+    expect(document.getElementById("callerKeyCreated")).toBeNull();
+  });
+
+  it("keeps a new rotate dialog open when an old session succeeds", async () => {
+    let finishRotate!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = typeof input === "string" ? input : input.toString();
+      if (init?.method === "POST" && path.includes("/rotate")) {
+        return new Promise<Response>((resolve) => {
+          finishRotate = resolve;
+        });
+      }
+      if (path === "/api/admin/caller-keys") {
+        return Promise.resolve(jsonResponse(CALLER_KEYS));
+      }
+      if (path === "/api/admin/health") {
+        return Promise.resolve(jsonResponse(HEALTH));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    renderApiKeysPage();
+    await unlock(user);
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-1") as HTMLElement
+    );
+    await user.click(
+      document.getElementById("callerKeyConfirmOk") as HTMLElement
+    );
+
+    await user.click(document.getElementById("adminLock") as HTMLElement);
+    await unlock(user, "replacement-management-key");
+    await user.click(
+      document.getElementById("adminCallerKeyRotate-2") as HTMLElement
+    );
+
+    finishRotate(jsonResponse(ROTATED));
+
+    await waitFor(() =>
+      expect(document.getElementById("callerKeyConfirmOk")).not.toBeDisabled()
+    );
+    expect(screen.getByText(/Rotate "CI"\?/)).toBeTruthy();
     expect(document.getElementById("callerKeyCreated")).toBeNull();
   });
 });
@@ -802,7 +799,7 @@ describe("caller-key row mutations (#128)", () => {
         )
       ).toBe(true)
     );
-    expect(screen.queryByText(/Delete “Laptop”\?/)).toBeNull();
+    expect(screen.queryByText(/Delete "Laptop"\?/)).toBeNull();
   });
 });
 
@@ -842,9 +839,9 @@ describe("review fixes: session teardown (M2)", () => {
     await user.type(field, "typed-before-lock-123456");
     expect(field.value).toBe("typed-before-lock-123456");
 
-    await user.click(screen.getByRole("button", { name: /Lock API keys/i }));
+    await user.click(document.getElementById("adminLock") as HTMLElement);
     await user.type(screen.getByLabelText(/Management Key/i), "management-key");
-    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+    await user.click(screen.getByTestId("adminUnlock"));
 
     const after = screen.getByLabelText(/Your own secret/i) as HTMLInputElement;
     // The form is remounted from empty: nothing the previous session typed
@@ -860,7 +857,7 @@ describe("review fixes: session teardown (M2)", () => {
     await unlock(user);
     expect(document.getElementById("callerKeyCreateSection")).not.toBeNull();
 
-    await user.click(screen.getByRole("button", { name: /Lock API keys/i }));
+    await user.click(document.getElementById("adminLock") as HTMLElement);
     expect(document.getElementById("callerKeyCreateSection")).toBeNull();
   });
 });

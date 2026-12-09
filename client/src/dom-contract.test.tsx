@@ -6,8 +6,9 @@ import type { ReactNode } from "react";
 import { AdminKeyProvider } from "./app/admin-key";
 import { AuthProvider } from "./app/auth";
 import { ThemeProvider } from "./app/theme";
-import { AdminView } from "./components/Workbench/AdminView";
+import { AdminShell } from "./components/Workbench/AdminShell";
 import { GeneratorView } from "./components/Playground/GeneratorView";
+import { useHashRoute } from "./app/hash-route";
 
 /**
  * The DOM contract.
@@ -110,6 +111,16 @@ function newClient() {
   });
 }
 
+/**
+ * The admin shell as the app mounts it: the route comes from the hash,
+ * so a hash change really does swap the screen.
+ */
+function RoutedAdminShell() {
+  const route = useHashRoute();
+  if (route !== "admin" && route !== "admin-api-keys") return null;
+  return <AdminShell route={route} />;
+}
+
 describe("the generator's DOM contract", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -180,13 +191,20 @@ describe("the workbench's DOM contract", () => {
   it("keeps every element id the legacy page published", async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<AdminView />, { wrapper: wrapper(newClient()) });
+    render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
 
-    // The ids that are always present, locked or not.
+    // The ids that are always present, locked or not. The admin area is
+    // rendered through its shell, which owns the spaces rail, the one
+    // gate, and the lock/theme/logout controls the workbench header used
+    // to carry. `adminBackBtn` and `adminApiKeysBtn` are gone: the rail
+    // is the navigation now.
     for (const id of [
+      "adminShell",
+      "adminNav",
+      "adminSkipLink",
+      "adminNavPlayground",
       "adminView",
       "adminViewTitle",
-      "adminBackBtn",
       "adminGate",
       "adminKey",
       "adminUnlock",
@@ -198,15 +216,31 @@ describe("the workbench's DOM contract", () => {
       "adminLock",
       "themeToggleAdmin",
       "logoutButtonAdmin",
+      "adminNavSpaces",
     ]) {
       expect(document.getElementById(id), id).not.toBeNull();
     }
+
+    // The admin spaces are hidden while locked, and reveal on unlock.
+    expect(document.getElementById("adminNavSpaces")?.className).toContain(
+      "hidden"
+    );
 
     await user.type(screen.getByLabelText(/Management Key/i), "management-key");
     await user.click(screen.getByRole("button", { name: /Unlock/i }));
     await waitFor(() =>
       expect(document.getElementById("adminRail")).not.toBeNull()
     );
+
+    expect(document.getElementById("adminNavSpaces")?.className).not.toContain(
+      "hidden"
+    );
+
+    // The rail lists both spaces, and the one that is open says so.
+    const spaces = document.querySelectorAll("#adminNav a[aria-current]");
+    expect(spaces.length).toBe(1);
+    expect(spaces[0].id).toBe("adminNav-admin");
+    expect(document.getElementById("adminNav-admin-api-keys")).not.toBeNull();
 
     // The ids that need the panel open.
     for (const id of [
@@ -224,7 +258,7 @@ describe("the workbench's DOM contract", () => {
   it("keeps every element id of the add/edit drawer", async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<AdminView />, { wrapper: wrapper(newClient()) });
+    render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
 
     await user.type(screen.getByLabelText(/Management Key/i), "management-key");
     await user.click(screen.getByRole("button", { name: /Unlock/i }));
@@ -253,6 +287,315 @@ describe("the workbench's DOM contract", () => {
       "adminSheetCancel",
     ]) {
       expect(document.getElementById(id), id).not.toBeNull();
+    }
+  });
+
+  it("moves between the two spaces through the rail and keeps one session", async () => {
+    stubApi();
+    const user = userEvent.setup();
+    // The shell is mounted the way the app mounts it: the route comes from
+    // the hash, so clicking a rail entry really swaps the screen.
+    window.location.hash = "#admin";
+    render(<RoutedAdminShell />, { wrapper: wrapper(newClient()) });
+
+    await user.type(screen.getByLabelText(/Management Key/i), "management-key");
+    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+    await waitFor(() =>
+      expect(document.getElementById("adminRail")).not.toBeNull()
+    );
+
+    // The nav is the way between the spaces, and it is labelled.
+    const nav = document.getElementById("adminNav");
+    expect(nav?.getAttribute("aria-label")).toBe("Administration");
+    expect(nav?.querySelector("a[href='#admin/api-keys']")).not.toBeNull();
+    expect(nav?.querySelector("a[href='#admin']")).not.toBeNull();
+
+    // Following the API-keys entry lands on that route.
+    await user.click(screen.getByRole("link", { name: /API keys/i }));
+    await waitFor(() => expect(window.location.hash).toBe("#admin/api-keys"));
+    // The other screen is really rendered, and the gate stays unlocked:
+    // one session across the two screens.
+    await waitFor(() =>
+      expect(document.getElementById("apiKeysView")).not.toBeNull()
+    );
+    expect(document.getElementById("adminGate")?.className).toContain("hidden");
+  });
+
+  it("labels the mobile drawer, which has no room for an icon-only rail", async () => {
+    // A phone collapses the rail by default, but the drawer is the only
+    // navigation on a small screen: its links must carry their labels, not
+    // just their icons, or they have no accessible name at all.
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await waitFor(() =>
+        expect(
+          document.getElementById("adminNavSpaces")?.className
+        ).not.toContain("hidden")
+      );
+
+      // Collapsed, the rail hides its labels; the drawer must not.
+      expect(
+        document.getElementById("adminNav-admin")?.textContent
+      ).not.toContain("Provider credentials");
+
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      expect(document.getElementById("adminNav-admin")?.textContent).toContain(
+        "Provider credentials"
+      );
+      expect(
+        document.getElementById("adminNav-admin-api-keys")?.textContent
+      ).toContain("API keys");
+      expect(document.getElementById("adminLock")?.textContent).toContain(
+        "Lock"
+      );
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it("keeps the closed drawer out of the tab order and moves focus into the open one", async () => {
+    // Below md the drawer is the only navigation, so it is a modal
+    // surface: closed, it must not be reachable by Tab; open, focus must
+    // move into it instead of staying on the button behind the scrim.
+    const originalWidth = window.innerWidth;
+    const offsetParentDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetParent"
+    );
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("max-md:hidden") ? null : document.body;
+      },
+    });
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await waitFor(() =>
+        expect(document.getElementById("adminRail")).not.toBeNull()
+      );
+
+      const nav = document.getElementById("adminNav");
+      expect(nav?.className).toContain("max-md:invisible");
+
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      // The drawer is a modal surface while it is open.
+      expect(nav?.getAttribute("role")).toBe("dialog");
+      expect(nav?.getAttribute("aria-modal")).toBe("true");
+      expect(nav?.contains(document.activeElement)).toBe(true);
+
+      const drawer = nav as HTMLElement;
+      const focusables = Array.from(
+        drawer.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter(
+        (element) =>
+          element.offsetParent !== null || element === document.activeElement
+      );
+      expect(
+        focusables.some((element) =>
+          element.classList.contains("max-md:hidden")
+        )
+      ).toBe(false);
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      last.focus();
+      await user.tab();
+      expect(document.activeElement).toBe(first);
+      first.focus();
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(last);
+    } finally {
+      if (offsetParentDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetParent",
+          offsetParentDescriptor
+        );
+      } else {
+        delete (HTMLElement.prototype as { offsetParent?: Element | null })
+          .offsetParent;
+      }
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it("leaves modal mode when the viewport crosses to the desktop rail", async () => {
+    const originalWidth = window.innerWidth;
+    const matchMediaDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "matchMedia"
+    );
+    const offsetParentDescriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "offsetParent"
+    );
+    let breakpointListener: ((event: MediaQueryListEvent) => void) | undefined;
+    let desktopLayout = false;
+    const media = {
+      matches: false,
+      media: "(min-width: 768px)",
+      onchange: null,
+      addEventListener: (
+        _type: string,
+        listener: EventListenerOrEventListenerObject
+      ) => {
+        breakpointListener = listener as (event: MediaQueryListEvent) => void;
+      },
+      removeEventListener: vi.fn(),
+    } as unknown as MediaQueryList;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => media),
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetParent", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (desktopLayout && this.classList.contains("md:hidden")) return null;
+        return this.classList.contains("max-md:hidden") ? null : document.body;
+      },
+    });
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      const nav = document.getElementById("adminNav") as HTMLElement;
+      expect(nav.getAttribute("role")).toBe("dialog");
+      const closeButton = screen.getByRole("button", { name: /Close menu/i });
+      closeButton.focus();
+
+      Object.defineProperty(window, "innerWidth", {
+        value: 800,
+        writable: true,
+        configurable: true,
+      });
+      desktopLayout = true;
+      breakpointListener?.({ matches: true } as MediaQueryListEvent);
+
+      await waitFor(() => expect(nav.getAttribute("role")).toBeNull());
+      expect(nav.getAttribute("aria-modal")).toBeNull();
+      expect(document.activeElement).toBe(
+        document.getElementById("adminNav-admin")
+      );
+    } finally {
+      if (matchMediaDescriptor) {
+        Object.defineProperty(window, "matchMedia", matchMediaDescriptor);
+      } else {
+        Reflect.deleteProperty(window, "matchMedia");
+      }
+      if (offsetParentDescriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "offsetParent",
+          offsetParentDescriptor
+        );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "offsetParent");
+      }
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
+
+  it("closes the drawer on Escape without leaving the admin area", async () => {
+    // The workbench listens for Escape on the document and clears the
+    // hash, which would leave the admin area and lock the key. The
+    // drawer has to take the Escape first.
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      value: 390,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      stubApi();
+      const user = userEvent.setup();
+      window.location.hash = "#admin";
+      render(<AdminShell route="admin" />, { wrapper: wrapper(newClient()) });
+
+      await user.type(
+        screen.getByLabelText(/Management Key/i),
+        "management-key"
+      );
+      await user.click(screen.getByRole("button", { name: /Unlock/i }));
+      await user.click(screen.getByRole("button", { name: /Open menu/i }));
+
+      await user.keyboard("{Escape}");
+
+      await waitFor(() =>
+        expect(document.getElementById("adminNav")?.className).toContain(
+          "max-md:invisible"
+        )
+      );
+      // Still in the admin area: the hash was not cleared.
+      expect(window.location.hash).toBe("#admin");
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: /Open menu/i })
+        )
+      );
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: originalWidth,
+        writable: true,
+        configurable: true,
+      });
     }
   });
 });

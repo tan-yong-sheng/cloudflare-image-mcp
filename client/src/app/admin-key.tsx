@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,10 +38,18 @@ interface AdminKeyContextValue {
   /** The management key, or null while the panel is locked. */
   adminKey: string | null;
   /**
-   * Identifies one unlock session. It changes on every unlock, so the
-   * cache never carries one session's health payload into another.
+   * Identifies the current session. It changes on unlock, and on every
+   * replacement of the bearer key, so a request the previous session
+   * left in flight cannot end the session that replaced it.
    */
   sessionId: number;
+  isCurrentSession: (sessionId: number) => boolean;
+  /**
+   * True while the session id still matches, including while locked. It
+   * changes on unlock and on every replacement of the bearer key, like
+   * `sessionId`; unlike `isCurrentSession` it does not require a held key.
+   */
+  isLiveSession: (sessionId: number) => boolean;
   unlock: (key: string) => void;
   lock: () => void;
 }
@@ -51,13 +60,41 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
   const keyRef = useRef<string | null>(null);
   const [adminKey, setAdminKey] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState(0);
+  const sessionIdRef = useRef(0);
   const queryClient = useQueryClient();
-
-  const unlock = useCallback((key: string) => {
-    keyRef.current = key;
-    setAdminKey(key);
-    setSessionId((current) => current + 1);
+  const advanceSession = useCallback(() => {
+    sessionIdRef.current += 1;
+    setSessionId(sessionIdRef.current);
   }, []);
+  // A refused request ends the session it was sent in. Signing out and
+  // back in replaces the bearer key without unlocking the panel, so the
+  // session id has to move with it: otherwise a 401 the previous bearer
+  // left in flight would end the session the operator just started.
+  const { token } = useAuth();
+  const lastTokenRef = useRef(token);
+  useLayoutEffect(() => {
+    if (lastTokenRef.current === token) return;
+    lastTokenRef.current = token;
+    advanceSession();
+  }, [token, advanceSession]);
+  const isCurrentSession = useCallback(
+    (candidate: number) =>
+      keyRef.current !== null && sessionIdRef.current === candidate,
+    []
+  );
+  const isLiveSession = useCallback(
+    (candidate: number) => sessionIdRef.current === candidate,
+    []
+  );
+
+  const unlock = useCallback(
+    (key: string) => {
+      keyRef.current = key;
+      setAdminKey(key);
+      advanceSession();
+    },
+    [advanceSession]
+  );
 
   const lock = useCallback(() => {
     keyRef.current = null;
@@ -77,8 +114,15 @@ export function AdminKeyProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ adminKey, sessionId, unlock, lock }),
-    [adminKey, sessionId, unlock, lock]
+    () => ({
+      adminKey,
+      sessionId,
+      isCurrentSession,
+      isLiveSession,
+      unlock,
+      lock,
+    }),
+    [adminKey, sessionId, isCurrentSession, isLiveSession, unlock, lock]
   );
 
   return (

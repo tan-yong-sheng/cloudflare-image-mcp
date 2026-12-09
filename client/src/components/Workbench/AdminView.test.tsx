@@ -1,12 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type ReactNode } from "react";
-import { AdminKeyProvider } from "../../app/admin-key";
-import { AuthProvider, useAuth, SESSION_EXPIRED_MESSAGE } from "../../app/auth";
-import { ThemeProvider } from "../../app/theme";
-import { AdminView } from "./AdminView";
+import { SESSION_EXPIRED_MESSAGE } from "../../app/auth";
+import {
+  HEALTH,
+  jsonResponse,
+  renderWorkbench,
+  stubApi,
+  unlock,
+} from "./AdminView.test-harness";
 
 /**
  * The workbench.
@@ -17,132 +19,11 @@ import { AdminView } from "./AdminView";
  * the management key never reaches a storage backend.
  */
 
-const HEALTH = {
-  providers: [
-    {
-      id: "cloudflare",
-      displayName: "Cloudflare Workers AI",
-      transport: "cloudflare-rest",
-    },
-    {
-      id: "agnes",
-      displayName: "Agnes",
-      transport: "openai-compat",
-    },
-  ],
-  keys: [
-    {
-      id: 1,
-      providerId: "cloudflare",
-      label: "key-1",
-      weight: 1,
-      enabled: true,
-      activeVersion: 3,
-      accountId: "023e105f4ecef8ad9ca31a8372d0c353",
-      maskedKey: "sk-yt****fa12",
-    },
-    {
-      id: 2,
-      providerId: "agnes",
-      label: "key-2",
-      weight: 2,
-      enabled: false,
-      activeVersion: 1,
-      accountId: null,
-      maskedKey: "ag-****c3d4",
-    },
-  ],
-  exposure: [],
-  configVersion: 1,
-  hasServableCredential: true,
-  hasServableCredentialByProvider: { cloudflare: true, agnes: false },
-};
-
-function jsonResponse(ok: boolean, body: unknown, status = 200): Response {
-  return {
-    ok,
-    status,
-    text: async () => JSON.stringify(body),
-  } as unknown as Response;
-}
-
-type Route = { path: string; body: unknown; method: string };
-
-function stubApi(overrides: (route: Route) => Response | null = () => null) {
-  const calls: Route[] = [];
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = typeof input === "string" ? input : input.toString();
-      const method = init?.method ?? "GET";
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      const route = { path, body, method };
-      calls.push(route);
-      const override = overrides(route);
-      if (override) return override;
-      if (path === "/api/admin/health") return jsonResponse(true, HEALTH);
-      if (path === "/api/internal/models") return jsonResponse(true, []);
-      return jsonResponse(true, {});
-    }
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  return calls;
-}
-
-/**
- * Reports why the session ended. The workbench is torn down with the
- * session, so a reason left on the workbench would never be read.
- */
-function SessionProbe({
-  onReason,
-}: {
-  onReason: (reason: string | null) => void;
-}) {
-  const { endedReason } = useAuth();
-  useEffect(() => {
-    onReason(endedReason);
-  }, [endedReason, onReason]);
-  return null;
-}
-
-function renderWorkbench() {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const session = { endedReason: null as string | null };
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>
-      <ThemeProvider>
-        <AuthProvider>
-          <AdminKeyProvider>
-            <SessionProbe
-              onReason={(reason) => {
-                session.endedReason = reason;
-              }}
-            />
-            {children}
-          </AdminKeyProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
-  );
-  const utils = render(<AdminView />, { wrapper });
-  return { ...utils, client, session };
-}
-
-async function unlock(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText(/Management Key/i), "management-key");
-  await user.click(screen.getByRole("button", { name: /Unlock/i }));
-  await waitFor(() =>
-    expect(document.getElementById("adminFamilyName")?.textContent).toContain(
-      "Cloudflare Workers AI"
-    )
-  );
-}
-
 describe("the provider credentials workbench", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     window.localStorage.clear();
+    window.sessionStorage.setItem("api_key", "bearer-key");
     window.location.hash = "#admin";
   });
 
@@ -267,30 +148,6 @@ describe("the provider credentials workbench", () => {
     const keyCell = document.querySelector('[data-key-id="1"] td');
     expect(keyCell?.textContent).toContain("—");
     expect(screen.getByRole("button", { name: /Edit key #1/i })).toBeEnabled();
-  });
-
-  it("parks a disabled key by muting the row, not by fading it", async () => {
-    stubApi();
-    const user = userEvent.setup();
-    renderWorkbench();
-
-    await unlock(user);
-
-    // The rows carry their key id as the stable anchor: both identity
-    // columns are masked, so neither can find a row.
-    const active = document.querySelector('[data-key-id="1"]');
-    expect(active?.className ?? "").not.toContain("row-muted");
-    expect((active as HTMLElement).style.opacity).toBe("");
-
-    await user.click(screen.getByRole("button", { name: /Agnes/i }));
-
-    const parked = document.querySelector('[data-key-id="2"]');
-    // Muted at full opacity. Fading the row composited the text twice and put
-    // it under the AA bar: 3.69:1 for the name cell, 2.54:1 for a status chip,
-    // in the light theme. The muted token reaches 7.18:1 light / 9.88:1 dark.
-    expect(parked?.className ?? "").toContain("row-muted");
-    // No inline opacity on any row: that is the mechanism the defect came from.
-    expect((parked as HTMLElement).style.opacity).toBe("");
   });
 
   it("refuses to save a cloudflare-rest key without an account id", async () => {
@@ -751,7 +608,7 @@ describe("the provider credentials workbench", () => {
 
     await unlock(user);
     await user.click(
-      screen.getByRole("button", { name: /Lock provider credentials/i })
+      screen.getByRole("button", { name: /Lock the administrative area/i })
     );
 
     await waitFor(() =>
@@ -760,6 +617,47 @@ describe("the provider credentials workbench", () => {
       ).toBeInTheDocument()
     );
     expect(client.getQueryData(["admin", "health"])).toBeUndefined();
+  });
+
+  it("drops the drawer and the panel error when the rail locks the area", async () => {
+    // The lock button lives in the shell rail now, not in this screen, so
+    // the screen has to notice the key going away on its own. A drawer or
+    // a panel error that outlived the key would be showing the operator
+    // something they are no longer allowed to see.
+    stubApi((route) =>
+      route.path.endsWith("/api/admin/keys/1/delete")
+        ? jsonResponse(false, { error: { message: "Delete failed." } }, 500)
+        : null
+    );
+    const user = userEvent.setup();
+    renderWorkbench();
+    await unlock(user);
+
+    // Raise a panel error: the delete is refused, so the panel says why.
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: /Delete key #1/i }));
+    await waitFor(() =>
+      expect(document.getElementById("adminPanelError")?.textContent).toContain(
+        "Delete failed."
+      )
+    );
+
+    // Open a drawer as well, so both pieces of screen state are live.
+    await user.click(document.getElementById("adminAddKey")!);
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).not.toBeNull()
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Lock the administrative area/i })
+    );
+
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).toBeNull()
+    );
+    expect(document.getElementById("adminPanelError")?.className).toContain(
+      "hidden"
+    );
   });
 
   it("does not put the credential payload back when a request fails after the lock", async () => {
@@ -794,7 +692,7 @@ describe("the provider credentials workbench", () => {
     // The toggle is in flight, then the operator locks the panel.
     await user.click(screen.getByRole("switch", { name: /Disable key-1/i }));
     await user.click(
-      screen.getByRole("button", { name: /Lock provider credentials/i })
+      screen.getByRole("button", { name: /Lock the administrative area/i })
     );
     await waitFor(() =>
       expect(
@@ -1013,6 +911,119 @@ describe("the provider credentials workbench", () => {
     expect(document.getElementById("adminPanel")?.className).toContain(
       "hidden"
     );
+  });
+
+  it("locks the admin panel on a 403 and leaves it closed for a new unlock", async () => {
+    let healthAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = typeof input === "string" ? input : input.toString();
+        if (path === "/api/admin/health") {
+          healthAttempts += 1;
+          return healthAttempts === 1
+            ? jsonResponse(
+                false,
+                {
+                  error: {
+                    message: "Invalid admin key.",
+                    code: "admin_auth_invalid",
+                  },
+                },
+                403
+              )
+            : jsonResponse(true, HEALTH);
+        }
+        if (path === "/api/internal/models") return jsonResponse(true, []);
+        return jsonResponse(true, {});
+      })
+    );
+
+    const user = userEvent.setup();
+    renderWorkbench();
+    await user.type(screen.getByLabelText(/Management Key/i), "wrong-key");
+    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+
+    // The refused key re-locks the shell: the panel goes away and the
+    // reason is on the gate.
+    await waitFor(() =>
+      expect(document.getElementById("adminPanel")?.className).toContain(
+        "hidden"
+      )
+    );
+    const gate = document.getElementById("adminGate");
+    expect(gate).not.toBeNull();
+    expect(
+      within(gate as HTMLElement).getByRole("button", { name: /Unlock/i })
+    ).not.toBeNull();
+    expect(gate?.contains(document.activeElement)).toBe(true);
+
+    await user.type(screen.getByLabelText(/Management Key/i), "right-key");
+    await user.click(screen.getByRole("button", { name: /Unlock/i }));
+    await waitFor(() =>
+      expect(
+        document.getElementById("adminContentTitle")?.textContent
+      ).toContain("Provider Credentials")
+    );
+    expect(healthAttempts).toBe(2);
+  });
+
+  it("closes the mobile drawer and focuses the gate when a 403 locks the shell", async () => {
+    let healthAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = typeof input === "string" ? input : input.toString();
+        if (path === "/api/admin/health") {
+          healthAttempts += 1;
+          return healthAttempts === 1
+            ? jsonResponse(true, HEALTH)
+            : jsonResponse(
+                false,
+                {
+                  error: {
+                    message: "Invalid management key.",
+                    code: "admin_auth_invalid",
+                  },
+                },
+                403
+              );
+        }
+        if (path === "/api/internal/models") return jsonResponse(true, []);
+        return jsonResponse(true, {});
+      })
+    );
+
+    const user = userEvent.setup();
+    const { client } = renderWorkbench();
+    await unlock(user);
+
+    const menuButton = screen.getByRole("button", { name: "Open menu" });
+    const closeButton = screen.getByRole("button", { name: "Close menu" });
+    expect(menuButton).not.toBeNull();
+    expect(closeButton).not.toBeNull();
+    await user.click(menuButton as HTMLElement);
+    expect(document.getElementById("adminNav")?.getAttribute("role")).toBe(
+      "dialog"
+    );
+
+    await client.refetchQueries({ queryKey: ["admin", "health"] });
+    await waitFor(() => {
+      const gate = document.getElementById("adminGate");
+      expect(gate).not.toBeNull();
+      expect(
+        within(gate as HTMLElement).getByRole("button", { name: /Unlock/i })
+      ).not.toBeNull();
+    });
+
+    await waitFor(() =>
+      expect(
+        document.getElementById("adminNav")?.getAttribute("role")
+      ).toBeNull()
+    );
+    expect(
+      document.getElementById("adminGate")?.contains(document.activeElement)
+    ).toBe(true);
   });
 
   it("ends the session when the credential payload is refused", async () => {

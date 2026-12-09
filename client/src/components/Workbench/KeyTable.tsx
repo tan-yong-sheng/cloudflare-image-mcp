@@ -58,7 +58,7 @@ export function KeyTable({
   const rows = family ? keys.filter((key) => key.providerId === family.id) : [];
 
   return (
-    <section className="card p-6 flex-1 min-w-0">
+    <section className="card p-6 flex-1 min-w-0 overflow-x-auto">
       <div className="mb-4 pb-3 border-b border-gray-700 flex items-center justify-between">
         <h3
           id="adminFamilyName"
@@ -75,13 +75,18 @@ export function KeyTable({
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-muted border-b border-gray-800">
-            <th id="adminKeysHead" className="p-3 font-medium">
+            <th
+              id="adminKeysHead"
+              className="p-3 font-medium whitespace-nowrap"
+            >
               Key
             </th>
             {hasAccount ? (
-              <th className="p-3 font-medium">Account ID</th>
+              <th className="p-3 font-medium whitespace-nowrap">Account ID</th>
             ) : null}
-            <th className="p-3 font-medium text-right">Actions</th>
+            <th className="p-3 font-medium text-right whitespace-nowrap">
+              Actions
+            </th>
           </tr>
         </thead>
         <tbody id="adminKeys">
@@ -189,7 +194,7 @@ export function KeyTable({
       </table>
       <p
         id="adminEmpty"
-        className={`text-sm text-muted text-center py-10${
+        className={`text-sm text-muted text-center py-10 whitespace-nowrap${
           rows.length > 0 ? " hidden" : ""
         }`}
       >
