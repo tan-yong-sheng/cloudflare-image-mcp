@@ -113,6 +113,27 @@ describe("admin keys live test (#149) probe", () => {
     expect(results[0].error).toMatch(/no image/i);
   });
 
+  test("a provider answer with an empty binary body fails the pairing", async () => {
+    // A 200 with an image content type but zero bytes is not a pass
+    // either: the transport returns the raw ArrayBuffer, and the probe
+    // must reject it the same way it rejects an empty base64 string.
+    const rows = [await probeRow()];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(new ArrayBuffer(0), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          })
+      )
+    );
+    const results = await resultsOf({ keyIds: [1], modelIds: [SCHNELL] }, rows);
+    expect(results).toHaveLength(1);
+    expect(results[0].ok).toBe(false);
+    expect(results[0].error).toMatch(/no image/i);
+  });
+
   test("a hung provider probe times out and the remaining pairings still run", async () => {
     // Every pairing is a real inference, but one stalled provider must not
     // hold the whole admin request open: the probe reports a timeout as a

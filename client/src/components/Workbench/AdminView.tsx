@@ -25,13 +25,6 @@ type SheetState = {
   entry?: "rotate";
 } | null;
 
-/**
- * The provider credentials workbench.
- *
- * The management key lives in memory only, so the panel is a gate until
- * the operator unlocks it. Nothing behind the gate is requested before
- * that: the health route is only read once a key is in hand.
- */
 type TokenBatch = {
   tokens: Set<string>;
   label: string;
@@ -39,10 +32,21 @@ type TokenBatch = {
   weight: number;
   enabled: boolean;
   addedLabels: string[];
-  tokenLabels: Record<number, string>;
+  /** Label per token value, so a retry keeps a token's label even when
+   * already-added tokens leave the list and the rest shift position. */
+  tokenLabels: Record<string, string>;
+  /** Next label suffix; monotonic so no two tokens share a label. */
+  labelSeq: number;
   inFlight?: boolean;
 };
 
+/**
+ * The provider credentials workbench.
+ *
+ * The management key lives in memory only, so the panel is a gate until
+ * the operator unlocks it. Nothing behind the gate is requested before
+ * that: the health route is only read once a key is in hand.
+ */
 export function AdminView() {
   const session = useAdminSession();
   const { adminKey, unlock, lock } = useAdminKey();
@@ -219,9 +223,12 @@ export function AdminView() {
             ...(values.apiToken ? { apiToken: values.apiToken } : {}),
           });
         }
-      } else if (values.apiTokens.length === 1) {
-        // A single add has no batch to resume: it never touches the batch
-        // ref, so its completion cannot wipe a newer drawer's progress.
+      } else if (values.apiTokens.length === 1 && !completedBatchRef.current) {
+        // A single add with no batch in progress takes the direct path:
+        // it never touches the batch ref, so its completion cannot wipe
+        // a newer drawer's progress. With a batch in progress the token
+        // rides the batch path instead, so a retry cannot provision a
+        // second copy of a token the batch already added.
         await mutations.addKey.mutateAsync({
           providerId: family?.id ?? "",
           label: "key-" + Date.now() + "-1",
@@ -244,7 +251,8 @@ export function AdminView() {
             weight: values.weight,
             enabled: values.enabled,
             addedLabels: [] as string[],
-            tokenLabels: values.tokenLabels ?? {},
+            tokenLabels: {} as Record<string, string>,
+            labelSeq: 0,
           } satisfies TokenBatch);
         // A batch already in flight owns the ref; a second submit would
         // interleave its adds with the first one's and corrupt the
@@ -255,15 +263,29 @@ export function AdminView() {
             "A token batch is already saving — wait for it to finish."
           );
         }
+        if (batch.addedLabels.length === 0) {
+          // Nothing is provisioned yet, so the form's current account,
+          // weight and enabled state can safely replace the batch's —
+          // this is what lets a retry adopt corrected settings after a
+          // first-token failure. Once a key is added the settings freeze.
+          batch.accountId = values.accountId;
+          batch.weight = values.weight;
+          batch.enabled = values.enabled;
+        }
         batch.inFlight = true;
         completedBatchRef.current = batch;
-        const pendingTokens = values.apiTokens
-          .map((apiToken, index) => ({ apiToken, index }))
-          .filter(({ apiToken }) => !batch.tokens.has(apiToken));
+        const pendingTokens = values.apiTokens.filter(
+          (apiToken) => !batch.tokens.has(apiToken)
+        );
         try {
-          for (const { apiToken, index } of pendingTokens) {
+          for (const apiToken of pendingTokens) {
+            // Labels key on the token itself, not its position: trimming
+            // already-added tokens out of the retry list must not shift a
+            // remaining token onto a label the server already took.
             const label =
-              batch.tokenLabels[index] ?? batch.label + "-" + (index + 1);
+              batch.tokenLabels[apiToken] ??
+              (batch.tokenLabels[apiToken] =
+                batch.label + "-" + ++batch.labelSeq);
             await mutations.addKey.mutateAsync({
               providerId: family?.id ?? "",
               label,
@@ -491,12 +513,16 @@ export function AdminView() {
               pendingKeyIds={pendingKeyIds}
               onEdit={(key) => {
                 setSheetError(null);
-                completedBatchRef.current = null;
+                if (!completedBatchRef.current?.inFlight) {
+                  completedBatchRef.current = null;
+                }
                 setSheet({ mode: "edit", key });
               }}
               onRotate={(key) => {
                 setSheetError(null);
-                completedBatchRef.current = null;
+                if (!completedBatchRef.current?.inFlight) {
+                  completedBatchRef.current = null;
+                }
                 setSheet({ mode: "edit", key, entry: "rotate" });
               }}
               onDelete={(key) => {
@@ -535,7 +561,9 @@ export function AdminView() {
                 aria-label="Add new provider key"
                 onClick={() => {
                   setSheetError(null);
-                  completedBatchRef.current = null;
+                  if (!completedBatchRef.current?.inFlight) {
+                    completedBatchRef.current = null;
+                  }
                   setSheet({ mode: "add", key: null });
                 }}
               >
@@ -585,9 +613,18 @@ export function AdminView() {
           error={sheetError}
           // A started batch keeps the settings its first submit fixed;
           // the fields lock so a retry cannot split the batch.
-          batchLocked={completedBatchRef.current !== null}
+          batchLocked={
+            completedBatchRef.current !== null &&
+            (completedBatchRef.current.addedLabels.length > 0 ||
+              completedBatchRef.current.inFlight === true)
+          }
           onClose={() => {
-            completedBatchRef.current = null;
+            // An in-flight batch owns the ref until its last add
+            // settles; wiping it here would let a second batch
+            // interleave with the first one's bookkeeping.
+            if (!completedBatchRef.current?.inFlight) {
+              completedBatchRef.current = null;
+            }
             setSheetError(null);
             setSheet(null);
           }}

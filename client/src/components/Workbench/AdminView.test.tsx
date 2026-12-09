@@ -2207,6 +2207,174 @@ describe("bulk token onboarding in the add drawer", () => {
     );
   });
 
+  it("keeps a surviving token's label when trimmed tokens leave the retry list", async () => {
+    // Labels key on the token, not its position: dropping the completed
+    // prefix must not slide a later token onto a label the server
+    // already took.
+    let addsSeen = 0;
+    const calls = stubApi((route) => {
+      if (route.path === "/api/admin/keys" && route.method === "POST") {
+        addsSeen += 1;
+        if (addsSeen === 2) {
+          return jsonResponse(
+            false,
+            { error: { message: "label already exists" } },
+            409
+          );
+        }
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(screen.getByLabelText(/Cloudflare account ID/i), "acct-9");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-trim-aa\ntok-trim-bb\ntok-trim-cc"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(2)
+    );
+
+    const field = screen.getByLabelText(/API token/i);
+    await user.clear(field);
+    await user.type(field, "tok-trim-cc");
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(3)
+    );
+    const adds = calls.filter((call) => call.path === "/api/admin/keys");
+    expect(adds[2]?.body).toMatchObject({
+      apiToken: "tok-trim-cc",
+      label: expect.stringMatching(/^key-\d+-3$/),
+    });
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).toBeNull()
+    );
+  });
+
+  it("does not provision a second copy when a lone token resubmits mid-batch", async () => {
+    // The batch ref survives a partial failure. Resubmitting with only
+    // the already-added token left must be a no-op resume, not a fresh
+    // single-token add under a new label.
+    let addsSeen = 0;
+    const calls = stubApi((route) => {
+      if (route.path === "/api/admin/keys" && route.method === "POST") {
+        addsSeen += 1;
+        if (addsSeen === 2) {
+          return jsonResponse(
+            false,
+            { error: { message: "label already exists" } },
+            409
+          );
+        }
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    await user.type(screen.getByLabelText(/Cloudflare account ID/i), "acct-9");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-lone-aa\ntok-lone-bb"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(2)
+    );
+
+    const field = screen.getByLabelText(/API token/i);
+    await user.clear(field);
+    await user.type(field, "tok-lone-aa");
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    // No third add: the token is already provisioned, so the batch path
+    // filters it out and the drawer closes on the empty remainder.
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).toBeNull()
+    );
+    expect(
+      calls.filter((call) => call.path === "/api/admin/keys")
+    ).toHaveLength(2);
+  });
+
+  it("unlocks the batch settings after a first-token failure and adopts the retry's values", async () => {
+    // Nothing is provisioned when the first add fails, so the shared
+    // fields unlock and the retry may carry corrected settings instead
+    // of the failed submit's.
+    let addsSeen = 0;
+    const calls = stubApi((route) => {
+      if (route.path === "/api/admin/keys" && route.method === "POST") {
+        addsSeen += 1;
+        if (addsSeen === 1) {
+          return jsonResponse(
+            false,
+            { error: { message: "account rejected" } },
+            409
+          );
+        }
+      }
+      return null;
+    });
+    const user = userEvent.setup();
+    renderWorkbench();
+
+    await unlock(user);
+    await user.click(
+      screen.getByRole("button", { name: /Add new provider key/i })
+    );
+    const account = screen.getByLabelText(/Cloudflare account ID/i);
+    await user.type(account, "acct-bad");
+    await user.type(
+      screen.getByLabelText(/API token/i),
+      "tok-fix-aa\ntok-fix-bb"
+    );
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(1)
+    );
+    await waitFor(() => expect(account).toBeEnabled());
+
+    await user.clear(account);
+    await user.type(account, "acct-fixed");
+    await user.click(screen.getByRole("button", { name: "Add key" }));
+
+    await waitFor(() =>
+      expect(
+        calls.filter((call) => call.path === "/api/admin/keys")
+      ).toHaveLength(3)
+    );
+    const adds = calls.filter((call) => call.path === "/api/admin/keys");
+    expect(adds[1]?.body).toMatchObject({ accountId: "acct-fixed" });
+    expect(adds[2]?.body).toMatchObject({ accountId: "acct-fixed" });
+    await waitFor(() =>
+      expect(document.getElementById("adminSheet")).toBeNull()
+    );
+  });
+
   it("does not dismiss the drawer while a batch save is in flight", async () => {
     // Escape and the backdrop share the drawer's close path. A save that
     // is still provisioning tokens must not be abandoned halfway: the

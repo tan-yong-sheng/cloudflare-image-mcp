@@ -527,4 +527,33 @@ describe("cancellation", () => {
     expect(pool.isLabelServable("a", Date.now())).toBe(true);
     expect(pool.isLabelServable("b", Date.now())).toBe(true);
   });
+
+  test("an abort while parsing the body surfaces the abort, not invalid JSON", async () => {
+    const pool = twoKeyPool();
+    const transport = new OpenAITransport({ baseUrl: BASE_URL, pool });
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => {
+        controller.abort();
+        return Promise.reject(
+          new DOMException("The operation was aborted.", "AbortError")
+        );
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await transport
+      .run(MODEL.id, { prompt: "x" }, MODEL, undefined, {
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error);
+
+    // The parse catch must rethrow the abort untouched: a cancel is not a
+    // credential failure and must not be relabelled a retryable parse error.
+    expect(failure).toBeInstanceOf(DOMException);
+    expect((failure as Error).message).not.toContain("invalid JSON");
+    expect(pool.isLabelServable("a", Date.now())).toBe(true);
+    expect(pool.isLabelServable("b", Date.now())).toBe(true);
+  });
 });

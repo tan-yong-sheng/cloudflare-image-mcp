@@ -854,7 +854,8 @@ async function runProbe(
     const extracted = await extractImageResult(result);
     if (
       !extracted ||
-      (extracted.kind === "base64" && extracted.data.length === 0)
+      (extracted.kind === "base64" && extracted.data.length === 0) ||
+      (extracted.kind === "binary" && extracted.data.byteLength === 0)
     ) {
       throw new Error("model response contained no image data");
     }
