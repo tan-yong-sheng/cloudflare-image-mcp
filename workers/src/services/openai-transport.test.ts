@@ -501,3 +501,59 @@ describe("OpenAITransport.run", () => {
     expect(message).not.toContain(slashEscaped);
   });
 });
+
+describe("cancellation", () => {
+  test("a cancelled request parks no key and tries no other credential", async () => {
+    const pool = twoKeyPool();
+    const transport = new OpenAITransport({ baseUrl: BASE_URL, pool });
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(
+        new DOMException("The operation was aborted.", "AbortError")
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      transport.run(MODEL.id, { prompt: "x" }, MODEL, undefined, {
+        signal: controller.signal,
+      })
+    ).rejects.toThrow();
+
+    // One attempt, no cooldown: a cancel is not a credential failure, and
+    // the second key must not start a call nobody is waiting for.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pool.isLabelServable("a", Date.now())).toBe(true);
+    expect(pool.isLabelServable("b", Date.now())).toBe(true);
+  });
+
+  test("an abort while parsing the body surfaces the abort, not invalid JSON", async () => {
+    const pool = twoKeyPool();
+    const transport = new OpenAITransport({ baseUrl: BASE_URL, pool });
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => {
+        controller.abort();
+        return Promise.reject(
+          new DOMException("The operation was aborted.", "AbortError")
+        );
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await transport
+      .run(MODEL.id, { prompt: "x" }, MODEL, undefined, {
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error);
+
+    // The parse catch must rethrow the abort untouched: a cancel is not a
+    // credential failure and must not be relabelled a retryable parse error.
+    expect(failure).toBeInstanceOf(DOMException);
+    expect((failure as Error).message).not.toContain("invalid JSON");
+    expect(pool.isLabelServable("a", Date.now())).toBe(true);
+    expect(pool.isLabelServable("b", Date.now())).toBe(true);
+  });
+});

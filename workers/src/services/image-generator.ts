@@ -97,66 +97,66 @@ function parseParams(
   }
 }
 
-export class ImageGeneratorService {
-  private transport: AITransport;
-  private store: ImageStore;
-  private models: Map<string, ModelConfig>;
-  private pools?: ProviderPools;
+export async function extractImageResult(
+  result: unknown
+): Promise<
+  | { kind: "base64"; data: string }
+  | { kind: "binary"; data: ArrayBuffer }
+  | null
+> {
+  // Common base64-returning shape
+  if (typeof result === "string") {
+    return { kind: "base64", data: result };
+  }
 
-  private async extractImageResult(
-    result: unknown
-  ): Promise<
-    | { kind: "base64"; data: string }
-    | { kind: "binary"; data: ArrayBuffer }
-    | null
-  > {
-    // Common base64-returning shape
-    if (typeof result === "string") {
-      return { kind: "base64", data: result };
+  // Some models may return { image: "...base64..." }
+  if (result && typeof result === "object" && "image" in result) {
+    const maybeImage = (result as any).image;
+    if (typeof maybeImage === "string") {
+      return { kind: "base64", data: maybeImage };
     }
-
-    // Some models may return { image: "...base64..." }
-    if (result && typeof result === "object" && "image" in result) {
-      const maybeImage = (result as any).image;
-      if (typeof maybeImage === "string") {
-        return { kind: "base64", data: maybeImage };
-      }
-      if (maybeImage instanceof ArrayBuffer) {
-        return { kind: "binary", data: maybeImage };
-      }
-      if (maybeImage instanceof Uint8Array) {
-        const copied = new Uint8Array(maybeImage);
-        const buf = copied.buffer.slice(
-          copied.byteOffset,
-          copied.byteOffset + copied.byteLength
-        );
-        return { kind: "binary", data: buf };
-      }
-      if (maybeImage instanceof ReadableStream) {
-        const buf = await new Response(maybeImage).arrayBuffer();
-        return { kind: "binary", data: buf };
-      }
+    if (maybeImage instanceof ArrayBuffer) {
+      return { kind: "binary", data: maybeImage };
     }
-
-    // Binary response directly
-    if (result instanceof ArrayBuffer) {
-      return { kind: "binary", data: result };
-    }
-    if (result instanceof Uint8Array) {
-      const copied = new Uint8Array(result);
+    if (maybeImage instanceof Uint8Array) {
+      const copied = new Uint8Array(maybeImage);
       const buf = copied.buffer.slice(
         copied.byteOffset,
         copied.byteOffset + copied.byteLength
       );
       return { kind: "binary", data: buf };
     }
-    if (result instanceof ReadableStream) {
-      const buf = await new Response(result).arrayBuffer();
+    if (maybeImage instanceof ReadableStream) {
+      const buf = await new Response(maybeImage).arrayBuffer();
       return { kind: "binary", data: buf };
     }
-
-    return null;
   }
+
+  // Binary response directly
+  if (result instanceof ArrayBuffer) {
+    return { kind: "binary", data: result };
+  }
+  if (result instanceof Uint8Array) {
+    const copied = new Uint8Array(result);
+    const buf = copied.buffer.slice(
+      copied.byteOffset,
+      copied.byteOffset + copied.byteLength
+    );
+    return { kind: "binary", data: buf };
+  }
+  if (result instanceof ReadableStream) {
+    const buf = await new Response(result).arrayBuffer();
+    return { kind: "binary", data: buf };
+  }
+
+  return null;
+}
+
+export class ImageGeneratorService {
+  private transport: AITransport;
+  private store: ImageStore;
+  private models: Map<string, ModelConfig>;
+  private pools?: ProviderPools;
 
   constructor(
     env: Env,
@@ -542,7 +542,7 @@ export class ImageGeneratorService {
     returnBase64: boolean
   ): Promise<SingleResult> {
     // Extract image from response (base64 string OR binary)
-    const extracted = await this.extractImageResult(result);
+    const extracted = await extractImageResult(result);
     if (!extracted) {
       return { success: false, error: "No image in model response" };
     }

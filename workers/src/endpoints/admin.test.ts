@@ -8,12 +8,13 @@
 // hint per key — the S3 tripwire asserts no secret character reaches any
 // admin response, and the hint keeps its visible run under that floor.
 
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import worker from "../index.js";
 import { handleAdmin, hasConfiguredEnvKeys } from "./admin.js";
 import type { AdminD1, AdminWrite } from "../services/admin-store.js";
 import { resetPoolCache } from "../services/pool-cache.js";
 import { sealToken } from "../services/provider-crypto.js";
+import { MODEL_CONFIGS, isModelExposed } from "../config/models.js";
 import type { Env } from "../types.js";
 
 function env(): Env {

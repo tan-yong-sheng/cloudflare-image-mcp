@@ -156,6 +156,31 @@ describe("pool-driven weighted selection + cooldown", () => {
     );
   }
 
+  test("a cancelled request parks no key and tries no other credential", async () => {
+    const pool = poolWith(() => 0.0);
+    const transport = new RestAITransport(ACCOUNTS, pool);
+    const controller = new AbortController();
+    controller.abort();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(
+        new DOMException("The operation was aborted.", "AbortError")
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      transport.run(JSON_MODEL.id, { prompt: "a cat" }, JSON_MODEL, undefined, {
+        signal: controller.signal,
+      })
+    ).rejects.toThrow();
+
+    // One attempt, no cooldown: a cancel is not a credential failure, and
+    // the second account must not start a call nobody is waiting for.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(pool.isLabelServable("heavy", Date.now())).toBe(true);
+    expect(pool.isLabelServable("light", Date.now())).toBe(true);
+  });
+
   test("the pool's weighted pick decides the first attempt", async () => {
     const transport = new RestAITransport(
       ACCOUNTS,
