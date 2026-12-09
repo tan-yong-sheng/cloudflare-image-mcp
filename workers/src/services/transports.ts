@@ -17,7 +17,11 @@
 import type { ModelConfig } from "../types.js";
 import type { ProviderPool } from "./provider-pool.js";
 import { MODEL_CONFIGS } from "../config/models.js";
-import { RestAITransport, type AITransport } from "./generation-adapters.js";
+import {
+  RestAITransport,
+  type AITransport,
+  type TransportOptions,
+} from "./generation-adapters.js";
 import { AGNES_API_BASE_URL, OpenAITransport } from "./openai-transport.js";
 
 /** Builds the transport for one registry key from that provider's pool. */
@@ -102,9 +106,16 @@ export class DispatchingAITransport implements AITransport {
     modelId: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown> {
-    return await this.transportFor(model).run(modelId, payload, model, images);
+    return await this.transportFor(model).run(
+      modelId,
+      payload,
+      model,
+      images,
+      options
+    );
   }
 
   private transportFor(model: ModelConfig): AITransport {

@@ -22,8 +22,20 @@ export interface AITransport {
     modelId: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown>;
+}
+
+/**
+ * Per-call controls a caller may impose on one transport call.
+ *
+ * `signal` cancels the outbound request: the admin live test bounds each
+ * probe with a timeout, and without a signal a timed-out probe would leave
+ * its provider request running while the next pairing starts.
+ */
+export interface TransportOptions {
+  signal?: AbortSignal;
 }
 
 /**
@@ -58,11 +70,19 @@ export class RestAITransport implements AITransport {
     modelId: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown> {
     const { pool } = this;
     if (pool) {
-      return await this.runPooled(pool, modelId, payload, model, images);
+      return await this.runPooled(
+        pool,
+        modelId,
+        payload,
+        model,
+        images,
+        options
+      );
     }
 
     // Failover: try each configured account in turn (starting at a random
@@ -84,7 +104,8 @@ export class RestAITransport implements AITransport {
           credentialTag,
           payload,
           model,
-          images
+          images,
+          options
         );
       } catch (error) {
         lastError = error;
@@ -117,7 +138,8 @@ export class RestAITransport implements AITransport {
     modelId: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown> {
     let lastError: unknown = null;
     // Safety bound: a pick always parks its key on failure, so pick()
@@ -137,7 +159,8 @@ export class RestAITransport implements AITransport {
           pick.label,
           payload,
           model,
-          images
+          images,
+          options
         );
       } catch (error) {
         lastError = error;
@@ -179,7 +202,8 @@ export class RestAITransport implements AITransport {
     credentialTag: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown> {
     let response: Response;
 
@@ -222,6 +246,7 @@ export class RestAITransport implements AITransport {
           Authorization: `Bearer ${account.api_token}`,
         },
         body: form,
+        signal: options?.signal,
       });
     } else {
       // JSON format
@@ -232,6 +257,7 @@ export class RestAITransport implements AITransport {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(payload),
+        signal: options?.signal,
       });
     }
 

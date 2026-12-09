@@ -764,19 +764,24 @@ function probePayload(model: ModelConfig): Record<string, unknown> {
 const PROBE_TIMEOUT_MS = 15_000;
 
 /**
- * Bound one probe's transport call. The underlying request is not
- * cancellable through AITransport, so a timed-out probe reports failure
- * while its provider call finishes in the background.
+ * Bound one probe's transport call. The timeout cancels the outbound
+ * request, not just the wrapper: a probe that only stops waiting leaves
+ * its provider request running while the next pairing starts, so repeated
+ * timeouts would stack concurrent provider calls and spend real quota
+ * the operator never asked for.
  */
-function withProbeTimeout<T>(promise: Promise<T>): Promise<T> {
+function withProbeTimeout<T>(
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error("provider probe timed out")),
-      PROBE_TIMEOUT_MS
-    );
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("provider probe timed out"));
+    }, PROBE_TIMEOUT_MS);
   });
-  return Promise.race([promise, timeout]).finally(() => {
+  return Promise.race([run(controller.signal), timeout]).finally(() => {
     if (timer !== undefined) clearTimeout(timer);
   });
 }
@@ -816,7 +821,11 @@ async function runProbe(
       factories: TRANSPORT_FACTORIES,
       poolFor: (name) => (name === key.transport ? pool : undefined),
     });
-    await withProbeTimeout(transport.run(model.id, probePayload(model), model));
+    await withProbeTimeout((signal) =>
+      transport.run(model.id, probePayload(model), model, undefined, {
+        signal,
+      })
+    );
     return { ms: Date.now() - started };
   } catch (error) {
     return {

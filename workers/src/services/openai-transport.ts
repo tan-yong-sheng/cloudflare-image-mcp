@@ -15,7 +15,7 @@
 
 import type { ModelConfig } from "../types.js";
 import type { ProviderPool } from "./provider-pool.js";
-import type { AITransport } from "./generation-adapters.js";
+import type { AITransport, TransportOptions } from "./generation-adapters.js";
 import { cleanBase64 } from "../utils/encoding.js";
 
 /**
@@ -242,11 +242,12 @@ export class OpenAITransport implements AITransport {
     _modelId: string,
     payload: Record<string, any>,
     model: ModelConfig,
-    images?: string[]
+    images?: string[],
+    options?: TransportOptions
   ): Promise<unknown> {
     const body = buildAgnesRequestBody(model, payload, images);
     const url = `${this.baseUrl}/v1/images/generations`;
-    return await this.runPooled(url, body);
+    return await this.runPooled(url, body, options);
   }
 
   /**
@@ -258,7 +259,8 @@ export class OpenAITransport implements AITransport {
    */
   private async runPooled(
     url: string,
-    body: Record<string, any>
+    body: Record<string, any>,
+    options?: TransportOptions
   ): Promise<unknown> {
     // Safety bound: pick returns null only when nothing is servable, so the
     // loop stops within labels().length + 1 attempts and surfaces lastError.
@@ -269,7 +271,13 @@ export class OpenAITransport implements AITransport {
       const pick = this.pool.pick();
       if (!pick) break;
       try {
-        return await this.attemptOnce(url, pick.apiToken, pick.label, body);
+        return await this.attemptOnce(
+          url,
+          pick.apiToken,
+          pick.label,
+          body,
+          options
+        );
       } catch (error) {
         if (
           error instanceof OpenAITransportError &&
@@ -299,7 +307,8 @@ export class OpenAITransport implements AITransport {
     url: string,
     apiKey: string,
     credentialTag: string,
-    body: Record<string, any>
+    body: Record<string, any>,
+    options?: TransportOptions
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -310,6 +319,7 @@ export class OpenAITransport implements AITransport {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
+        signal: options?.signal,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -354,6 +364,7 @@ export class OpenAITransport implements AITransport {
           // A response may not redirect the download to a host the guard above
           // never saw; a 3xx surfaces as a retryable download failure.
           redirect: "manual",
+          signal: options?.signal,
         }
       );
       if (!imageResponse.ok) {
